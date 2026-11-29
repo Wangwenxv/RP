@@ -54,6 +54,12 @@
             const requestScope = __s.getCurrentStoryBranchScopeId();
             const requestCharacterId = __s.currentCharacter.value.uuid;
             const requestRevision = __s.conversationRevision;
+            const sameScope = () => requestScope === __s.getCurrentStoryBranchScopeId()
+                && requestCharacterId === __s.currentCharacter.value?.uuid && requestRevision === __s.conversationRevision
+                && !__s.isConversationClearing?.value;
+            const assertRequest = () => {
+                if (requestSignal.aborted || !sameScope()) throw __s.createAbortReason();
+            };
             let generationStartTime = startTime || Date.now();
 
             // Start Timer
@@ -70,9 +76,7 @@
             // 切角色/分支的 watcher 异步读提要；组装覆盖范围和工具前必须等本作用域加载完成。
             try {
                 await __s.ensureStoryRecapLoaded?.();
-                if (requestSignal.aborted || requestScope !== __s.getCurrentStoryBranchScopeId()
-                    || requestCharacterId !== __s.currentCharacter.value?.uuid || requestRevision !== __s.conversationRevision
-                    || __s.isConversationClearing?.value) throw __s.createAbortReason();
+                assertRequest();
             } catch (error) {
                 if (__s.abortController.value === generationController) {
                     __s.isGenerating.value = false;
@@ -88,7 +92,11 @@
                 __s.showToast(error.name === 'AbortError' ? '生成已中止' : (error.message || '前情提要读取失败'), error.name === 'AbortError' ? 'info' : 'error');
                 return;
             }
-            const requestTools = activeToolDepth < ACTIVE_TOOL_MAX_AUTO_CONTINUE ? __s.getEnabledActiveTools() : [];
+            const activeTools = activeToolDepth < ACTIVE_TOOL_MAX_AUTO_CONTINUE ? __s.getEnabledActiveTools() : [];
+            const rpImageTurn = options.rpImageTurn || __s.createRpImageTurn();
+            const canViewRpImages = activeToolDepth < ACTIVE_TOOL_MAX_AUTO_CONTINUE && __s.hasRpHistoryImages(rpImageTurn);
+            const requestTools = canViewRpImages ? [...activeTools, __s.rpImageActiveTool] : activeTools;
+            const rpImageReply = rpImageTurn.fresh.size ? __s.createRpImageReplyReader(rpImageTurn) : null;
 
             // --- Advanced World Info Processing ---
 
@@ -179,9 +187,11 @@
             // 6. User Info (Moved to end)
             systemPromptParts.push(userPrompt);
 
-            const activeToolPrompt = __s.buildActiveToolSystemPrompt(requestTools);
+            const activeToolPrompt = __s.buildActiveToolSystemPrompt(activeTools);
             if (activeToolPrompt) systemPromptParts.push(activeToolPrompt);
-            else if (activeToolDepth > 0) systemPromptParts.push('本轮工具调用已结束，请依据已有结果完成回复，不再调用工具；无法确认的信息明确说明。');
+            else if (activeToolDepth > 0 && !canViewRpImages) systemPromptParts.push('本轮工具调用已结束，请依据已有结果完成回复，不再调用工具；无法确认的信息明确说明。');
+            const rpImagePrompt = __s.buildRpImagePrompt(rpImageTurn, canViewRpImages);
+            if (rpImagePrompt) systemPromptParts.push(rpImagePrompt);
             if (requestTools.some(__s.isWechatActiveTool) && __s.buildActiveWechatImagePrompt) {
                 systemPromptParts.push(await __s.buildActiveWechatImagePrompt(postprocessedChatHistory.slice(-3).map(message => message.content || '').join('\n')));
             }
@@ -531,9 +541,7 @@
                     const memoryPrompt = await window.RPHubCharacterMemory.prompt(character.characterMemory, {
                         query: String(latest?.content || ''), previous: String(previous?.content || ''), storyTime: __s.wechatClock.value.time
                     });
-                    if (requestSignal.aborted || requestScope !== __s.getCurrentStoryBranchScopeId()
-                        || requestCharacterId !== __s.currentCharacter.value?.uuid || requestRevision !== __s.conversationRevision
-                        || __s.isConversationClearing?.value) throw __s.createAbortReason();
+                    assertRequest();
                     if (memoryPrompt) messages.unshift({ role: 'system', content: memoryPrompt });
                 }
                 const storyClockPrompt = __s.buildRpStoryClockPrompt?.();
@@ -544,6 +552,8 @@
                     const positionPrompt = __s.buildCharacterPositionPrompt?.();
                     if (positionPrompt) messages.unshift({ role: 'system', content: positionPrompt });
                 }
+                await __s.attachRpFreshImages(messages, rpImageTurn, requestSignal);
+                assertRequest();
                 messages.push(...__s.activeToolMessages);
                 // 输出开关只保留短协议；放在正则之后的 system，不混入玩家发言或重复文风/本体边界。
                 messages = __s.appendResponseProtocolPrompt(messages, {
@@ -590,14 +600,16 @@
                     replyInTool: __s.isTruncationEnabled.value,
                     tools: __s.buildActiveToolDefinitions(requestTools),
                     parallelTools: true,
-                    requireTool: activeToolDepth === 0 && __s.shouldRequireActiveToolCall(requestTools),
+                    requireTool: activeToolDepth === 0 && __s.shouldRequireActiveToolCall(activeTools),
                     requiredToolName: !__s.pendingActiveWechatMessages.length ? __s.getExplicitWechatToolName?.(requestTools) : null,
                     temperature: __s.settings.temperature,
                     reasoningEffort: __s.settings.reasoningEffort,
                     stream: __s.settings.stream,
                     signal: requestSignal,
                     onDelta: async ({ content: rawContent, reasoning, toolCalls }) => {
-                        const content = (!assistantMessage && !String(rawContent).trim()) ? '' : rawContent;
+                        assertRequest();
+                        const visible = rpImageReply ? rpImageReply.write(rawContent) : rawContent;
+                        const content = (!assistantMessage && !String(visible).trim()) ? '' : visible;
                         if (!content && !reasoning && !toolCalls?.length) return;
 
                         let seededContent = false;
@@ -628,7 +640,14 @@
                         if (toolCalls?.length) __s.syncNativeActiveToolUis(assistantMessage, toolCalls, requestToolUis, requestTools);
                     }
                 }, activeToolDepth > 0 ? 'tool_continuation' : 'chat');
-                if (requestSignal.aborted) throw __s.createAbortReason();
+                assertRequest();
+                if (rpImageReply) {
+                    const raw = responseResult.content;
+                    responseResult.content = rpImageReply.finish(raw, responseResult.finishReason !== 'content_filter');
+                    if (responseResult.assistantMessage?.content === raw) responseResult.assistantMessage.content = responseResult.content;
+                    const tail = responseResult.isStream && rpImageReply.flush();
+                    if (tail) appendAssistantText(ensureAssistantMessage(), 'content', tail);
+                }
                 if (activeToolDepth > 0 && !responseResult.toolCalls.length && !responseResult.content.trim()) {
                     throw new Error('工具调用完成，但 API 未返回正文，请重新尝试。');
                 }
@@ -667,6 +686,7 @@
                     if (__s.recentGenerationTimes.value.length > 5) __s.recentGenerationTimes.value.shift();
                 }
             } catch (error) {
+                if (!sameScope()) return;
                 generationFailed = true;
                 for (const toolUi of requestToolUis.values()) {
                     toolUi.status = 'error';
@@ -689,6 +709,7 @@
                     __s.chatHistory.value.push({ role: 'system', name: __s.currentCharacter.value.name, content: errorMessage, skipReveal: true });
                 }
             } finally {
+                if (!sameScope()) return;
                 if (assistantMessage?.content) {
                     __s.preserveRpPositionDuringAppend?.(assistantMessage);
                     const styleFilterHits = [];
@@ -712,8 +733,10 @@
                 }
                 __s.collapseActiveNativeReasoning();
                 await __s.saveChatHistoryNow();
+                if (!sameScope()) return;
                 // 把本轮 RP 消息镜像进角色统一时间线（微信侧据此衔接；角色未开启微信时为空操作）。
-                await __s.recordRpMessages();
+                await __s.recordRpMessages(false, rpImageReply?.captionedIndexes);
+                if (!sameScope()) return;
                 __s.isThinking.value = false;
                 __s.isGenerating.value = false;
                 __s.isReceiving.value = false;
@@ -730,7 +753,7 @@
 
                 wasCancelled ||= requestSignal.aborted;
                 const activeToolContinued = !wasCancelled && !generationFailed && toolResponse
-                    ? await __s.handleActiveToolCallFromAssistant(assistantMessage, toolResponse, requestToolUis, requestTools, activeToolDepth)
+                    ? await __s.handleActiveToolCallFromAssistant(assistantMessage, toolResponse, requestToolUis, requestTools, activeToolDepth, rpImageTurn)
                     : false;
                 if (!activeToolContinued) {
                     __s.resetActiveToolResultContext();

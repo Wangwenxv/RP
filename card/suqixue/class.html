@@ -1,0 +1,123 @@
+<h2 class="sr-only">更新后的周课表：两人周三 16:00 同上一节羽毛球课；周二体育移走后 16:00 起整段空出来，她周二晚上只剩一门选修。</h2>
+<div style="font-family:var(--font-sans);max-width:680px">
+  <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px;flex-wrap:wrap">
+    <div style="display:flex;gap:14px;align-items:center;font-size:11px;color:var(--color-text-secondary)">
+      <span style="display:flex;align-items:center;gap:5px"><span style="width:9px;height:9px;border-radius:2px;background:#F4C0D1;border-left:2px solid #993556"></span>她</span>
+      <span style="display:flex;align-items:center;gap:5px"><span style="width:9px;height:9px;border-radius:2px;background:#B5D4F4;border-left:2px solid #185FA5"></span>他</span>
+      <span style="display:flex;align-items:center;gap:5px"><span style="width:9px;height:9px;border-radius:2px;background:#D3D1C7;border-left:2px solid #993556;border-right:2px solid #185FA5"></span>同班</span>
+      <span style="display:flex;align-items:center;gap:5px"><span style="width:9px;height:9px;border-radius:2px;background:#C0DD97"></span>都空</span>
+    </div>
+    <div id="tabs2" style="display:flex;gap:2px;background:var(--color-background-secondary);border-radius:8px;padding:2px">
+      <button data-v="both" class="tb-b on">合并</button>
+      <button data-v="her" class="tb-b">只看她</button>
+      <button data-v="him" class="tb-b">只看他</button>
+    </div>
+  </div>
+  <table id="grid2" data-view="both" style="table-layout:fixed;width:100%;border-collapse:separate;border-spacing:3px">
+    <thead>
+      <tr>
+        <th style="width:64px"></th>
+        <th>周一</th><th>周二</th><th>周三</th><th>周四</th><th>周五</th><th>周六</th><th>周日</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td class="tm2"><b>08:00</b><span>至 09:45</span><em>1–2 节</em></td>
+        <td><div class="ev2 p2">高数A（下）<i>C201</i></div><div class="ev2 h2">计算机组成<i>C203</i></div></td>
+        <td><div class="free2">都空</div></td>
+        <td><div class="ev2 p2">高数A（下）<i>C201</i></div><div class="ev2 h2">概率论<i>D302</i></div></td>
+        <td><div class="free2">都空</div></td>
+        <td><div class="ev2 p2">心理健康<i>G101</i></div><div class="ev2 h2">大学英语<i>E305</i></div></td>
+        <td rowspan="5"><div class="free2 tall">全天</div></td>
+        <td rowspan="5"><div class="free2 tall">全天</div></td>
+      </tr>
+      <tr>
+        <td class="tm2"><b>10:00</b><span>至 11:45</span><em>3–4 节</em></td>
+        <td><div class="ev2 p2">大学英语<i>E305</i></div><div class="ev2 h2">概率论<i>D302</i></div></td>
+        <td><div class="ev2 p2">会计学原理<i>E401</i></div><div class="ev2 h2">算法设计<i>实验楼A</i></div></td>
+        <td><div class="ev2 h2">数据库原理<i>实验楼A</i></div></td>
+        <td><div class="ev2 p2">微观经济学<i>C201</i></div><div class="ev2 h2">算法设计<i>实验楼A</i></div></td>
+        <td><div class="ev2 p2">计算机基础<i>实验楼B</i></div></td>
+      </tr>
+      <tr>
+        <td class="tm2"><b>14:00</b><span>至 15:45</span><em>5–6 节</em></td>
+        <td><div class="free2">都空</div></td>
+        <td><div class="ev2 h2">组成实验<i>实验楼A</i></div></td>
+        <td><div class="ev2 p2">大学英语<i>E305</i></div></td>
+        <td><div class="free2">都空</div></td>
+        <td><div class="ev2 h2">数据库课设<i>实验楼A</i></div></td>
+      </tr>
+      <tr>
+        <td class="tm2"><b>16:00</b><span>至 17:45</span><em>7–8 节</em></td>
+        <td><div class="ev2 p2">微观经济学<i>C201</i></div><div class="ev2 h2">大学英语<i>E305</i></div></td>
+        <td><div class="free2">都空</div></td>
+        <td><div class="ev2 both2">羽毛球<i>体育馆·同班</i></div></td>
+        <td><div class="ev2 p2">会计学原理<i>E401</i></div></td>
+        <td><div class="ev2 p2">通识写作<i>E305</i></div></td>
+      </tr>
+      <tr>
+        <td class="tm2"><b>19:00</b><span>至 20:45</span><em>9–10 节</em></td>
+        <td><div class="free2">都空</div></td>
+        <td><div class="ev2 p2">现当代文学<i>G101 · 选修</i></div></td>
+        <td><div class="free2">都空</div></td>
+        <td><div class="ev2 p2">近现代史纲要<i>G101</i></div></td>
+        <td><div class="free2">都空</div></td>
+      </tr>
+    </tbody>
+  </table>
+  <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr)) repeat(2,minmax(0,1fr));gap:10px;margin-top:14px">
+    <div style="background:var(--color-background-secondary);border-radius:8px;padding:10px 12px">
+      <div style="font-size:11px;color:var(--color-text-secondary)">她的门次</div>
+      <div style="font-size:20px;font-weight:500">14 段<span style="font-size:11px;color:var(--color-text-tertiary);font-weight:400"> / 28 学时</span></div>
+    </div>
+    <div style="background:var(--color-background-secondary);border-radius:8px;padding:10px 12px">
+      <div style="font-size:11px;color:var(--color-text-secondary)">他的门次</div>
+      <div style="font-size:20px;font-weight:500">11 段<span style="font-size:11px;color:var(--color-text-tertiary);font-weight:400"> / 22 学时</span></div>
+    </div>
+    <div style="background:var(--color-background-secondary);border-radius:8px;padding:10px 12px">
+      <div style="font-size:11px;color:var(--color-text-secondary)">同班</div>
+      <div style="font-size:20px;font-weight:500">1 节<span style="font-size:11px;color:var(--color-text-tertiary);font-weight:400"> 周三 16:00 羽毛球</span></div>
+    </div>
+    <div style="background:var(--color-background-secondary);border-radius:8px;padding:10px 12px">
+      <div style="font-size:11px;color:var(--color-text-secondary)">晚间都空</div>
+      <div style="font-size:20px;font-weight:500">3 晚<span style="font-size:11px;color:var(--color-text-tertiary);font-weight:400"> 一 / 三 / 五</span></div>
+    </div>
+  </div>
+  <div style="margin-top:10px;font-size:11px;line-height:1.7;color:var(--color-text-secondary);border-top:1px solid var(--color-border-tertiary);padding-top:8px">
+    <div><b style="font-weight:500;color:var(--color-text-primary)">每格 = 两节连堂</b>　一格 105 分钟（08:00—09:45、10:00—11:45、14:00—15:45、16:00—17:45、19:00—20:45），两节之间只休 5 分钟；所以她下课时间是 09:45 / 11:45 / 15:45 / 17:45 / 20:45，不是整点。</div>
+    <div><b style="font-weight:500;color:var(--color-text-primary)">周三的 15 分钟</b>　15:45 英语在 E 栋下课，16:00 体育在体育馆——直线 1272 米，走路 17 分钟赶不上，<b style="font-weight:500;color:var(--color-text-primary)">她骑共享单车，6 分钟</b>。条目里已写死这一条，否则地理系统会判她迟到。</div>
+    <div><b style="font-weight:500;color:var(--color-text-primary)">周二 16:00 起整段空出来</b>　体育移走后，她从 11:45 一直空到 19:00 的选修，是工作日最长的一段。</div>
+    <div><b style="font-weight:500;color:var(--color-text-primary)">她唯一有压力的是高数（下）</b>　周一、周三两个早八；上册勉强跟上，下册第一节就听得发虚。其余课的感受写在条目「她对各门课的感觉」里。</div>
+  </div>
+</div>
+<style>
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+#grid2 th{font-size:11px;font-weight:500;color:var(--color-text-secondary);padding-bottom:2px}
+#grid2 td{vertical-align:top;height:64px}
+.tm2 b{display:block;font-size:11px;font-weight:500;color:var(--color-text-primary)}
+.tm2 span{display:block;font-size:11px;color:var(--color-text-tertiary);margin-top:1px;white-space:nowrap}
+.tm2 em{display:block;font-style:normal;font-size:10px;color:var(--color-text-tertiary);margin-top:2px;opacity:.9;white-space:nowrap}
+.ev2{display:block;border-radius:6px;padding:3px 6px;font-size:11px;line-height:1.35;margin-bottom:3px;border-left:3px solid}
+.ev2 i{display:block;font-style:normal;font-size:11px;opacity:.7;margin-top:1px}
+.p2{background:#FBEAF0;border-color:#993556;color:#72243E}
+.h2{background:#E6F1FB;border-color:#185FA5;color:#0C447C}
+.both2{background:#F1EFE8;border-left:3px solid #993556;border-right:3px solid #185FA5;color:#2C2C2A;font-weight:500;padding:3px 5px}
+.free2{background:#EAF3DE;color:#3B6D11;font-size:11px;border-radius:6px;padding:4px 6px;text-align:center}
+.free2.tall{height:100%;min-height:200px;display:flex;align-items:center;justify-content:center}
+.tb-b{font:inherit;font-size:11px;padding:3px 9px;border-radius:6px;border:0;background:transparent;color:var(--color-text-secondary);cursor:pointer}
+.tb-b.on{background:var(--color-background-primary);color:var(--color-text-primary);font-weight:500}
+#grid2[data-view="her"] .h2{display:none}
+#grid2[data-view="him"] .p2{display:none}
+</style>
+<script>
+(function(){
+  var g=document.getElementById('grid2');
+  document.querySelectorAll('.tb-b').forEach(function(b){
+    b.onclick=function(){
+      document.querySelectorAll('.tb-b').forEach(function(x){x.classList.remove('on')});
+      b.classList.add('on');
+      g.setAttribute('data-view', b.dataset.v);
+    };
+  });
+})();
+</script>

@@ -156,10 +156,8 @@
         const pendingChatImageReadCount = ref(0);
         __s.pendingChatImageReadCount = pendingChatImageReadCount;
         __s.chatImageSelectionEpoch = 0;
-        const isRecognizingImages = computed(() => (
-            pendingChatImageReadCount.value > 0 || pendingChatImages.value.some(image => image.status === 'analyzing')
-        ));
-        __s.isRecognizingImages = isRecognizingImages;
+        __s.isSavingChatImages = ref(false);
+        __s.isPreparingChatImages = computed(() => pendingChatImageReadCount.value > 0 || __s.isSavingChatImages.value);
         const modelSearchQuery = ref('');
         __s.modelSearchQuery = modelSearchQuery;
         const activeModelTag = ref('all');

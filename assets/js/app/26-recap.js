@@ -220,9 +220,12 @@
                     const message = __s.chatHistory.value[index];
                     if (!message || !['user', 'assistant'].includes(message.role)) return;
                     const parsedMain = window.RPHubUtils.parseCot(String(message.content || '')).main;
-                    const text = __s.stripDisabledImageGenContext(
+                    const cleaned = __s.stripDisabledImageGenContext(
                         __s.stripNextResponsePrompt(__s.stripUiTemplateContextInjection(parsedMain))
                     ).replace(/\s+/g, ' ').trim();
+                    const text = message.role === 'user'
+                        ? (__s.appendMessageImageDescriptions?.(message, cleaned) ?? cleaned)
+                        : cleaned;
                     if (text) {
                         const source = message.role === 'user'
                             ? `【RP玩家原输入｜${__s.user.name || '用户'}】`

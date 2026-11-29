@@ -515,7 +515,8 @@
                                             <div v-if="msg.role === 'user' && Array.isArray(msg.imageAttachments) && msg.imageAttachments.length"
                                                 :class="['grid gap-1.5 p-1', msg.imageAttachments.length === 1 ? 'grid-cols-1 w-fit' : 'grid-cols-2 w-[min(24rem,78vw)]']">
                                                 <img v-for="(image, imageIndex) in msg.imageAttachments"
-                                                    :key="`${index}-image-${imageIndex}`" :src="image.dataUrl"
+                                                    :key="image.id || `${index}-image-${imageIndex}`"
+                                                    v-rp-chat-image="{ image, read: readRpChatImageBlob }"
                                                     :class="['block rounded-xl bg-white', msg.imageAttachments.length === 1 ? 'justify-self-start w-auto max-w-[min(24rem,78vw)] h-auto max-h-[26rem] object-contain' : ('w-full ' + (msg.imageAttachments.length === 3 && imageIndex === 0 ? 'col-span-2 h-48 object-cover' : 'h-36 object-cover'))]"
                                                     :alt="`用户发送的图片 ${imageIndex + 1}`">
                                             </div>
@@ -833,18 +834,10 @@
                             class="absolute left-3 bottom-[calc(100%+0.65rem)] z-[2] flex flex-nowrap gap-2.5 w-max max-w-[calc(100%-1.5rem)] overflow-x-auto py-1 pr-1">
                             <div v-for="image in pendingChatImages" :key="image.id"
                                 class="relative w-24 h-24 md:w-[7.5rem] md:h-[7.5rem] flex-none overflow-hidden rounded-xl bg-transparent shadow-lg"
-                                :title="image.status === 'ready' ? image.description : (image.error || '正在识别图片')">
-                                <img :src="image.dataUrl" :alt="image.name" class="w-full h-full object-cover">
-                                <div v-if="image.status !== 'ready'"
-                                    :class="['absolute inset-0 flex flex-col items-center justify-center gap-1 text-[10px] font-semibold text-white', image.status === 'error' ? 'bg-red-700/75' : 'bg-slate-900/55']">
-                                    <svg v-if="image.status === 'analyzing'" class="generated-image-spinner"
-                                        style="width: 2.75rem; height: 2.75rem" viewBox="0 0 50 50" aria-label="正在识别图片">
-                                        <circle class="generated-image-spinner-path" cx="25" cy="25" r="20"
-                                            fill="none" stroke-width="2"></circle>
-                                    </svg>
-                                    <span v-else>识别失败</span>
-                                </div>
+                                :title="image.name">
+                                <img :src="image.preview" :alt="image.name" class="w-full h-full object-cover">
                                 <button type="button" @click.stop="removePendingChatImage(image.id)" title="移除图片"
+                                    :disabled="isPreparingChatImages"
                                     class="absolute top-1 right-1 z-[2] flex items-center justify-center w-5 h-5 rounded-full bg-slate-900/70 text-white shadow-sm"
                                     aria-label="移除图片">
                                     <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor">
@@ -1172,7 +1165,7 @@
                             <!-- Send/Stop Button -->
                             <div class="flex-shrink-0 flex items-center gap-1">
                                 <button v-if="!isConversationBusy" @click="sendMessage"
-                                    :disabled="(!userInput.trim() && pendingChatImages.length === 0 && !pendingCardInteraction) || isRecognizingImages || pendingChatImages.some(image => image.status !== 'ready')"
+                                    :disabled="(!userInput.trim() && pendingChatImages.length === 0 && !pendingCardInteraction) || isPreparingChatImages"
                                     class="p-2 md:p-2.5 bg-primary-600 text-white rounded-2xl md:hover:bg-primary-700 md:hover:shadow-lg md:hover:-translate-y-0.5 active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:translate-y-0 transition-all shadow-md flex items-center justify-center w-[44px] h-[44px] md:w-[46px] md:h-[46px]"
                                     title="发送">
                                     <svg class="w-5 h-5 transform rotate-90" fill="none"
@@ -1866,7 +1859,7 @@
                                             <input type="checkbox" v-model="settings.wechatVisionFollowsChat" class="rounded text-primary-500 focus:ring-primary-500">
                                             微信识图跟随当前聊天模型
                                         </label>
-                                        <p class="mt-1 text-xs text-gray-400">包含照片人物比对。取消勾选后，微信使用上方独立识图模型。</p>
+                                        <p class="mt-1 text-xs text-gray-400">包含照片人物比对。取消勾选后，微信使用上方独立识图模型。RP 聊天上传的图片由当前主模型直接查看，需选择支持图片输入的模型。</p>
                                     </div>
                                     <div class="col-span-1 md:col-span-2">
                                         <button @click="fetchModels(true)"

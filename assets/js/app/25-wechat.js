@@ -176,9 +176,15 @@
         __s.wechatClock = wechatClock;
         const wechatClockLabel = computed(() => wxTime.format(wechatClock.value.time));
         __s.wechatClockLabel = wechatClockLabel;
+        // 提示里的时钟多带一个星期，课表条目才用得起来；界面上的时钟仍只显示日期时间。
+        const wechatClockStamp = computed(() => {
+            const weekday = wxTime.weekday(wechatClock.value.time);
+            return weekday ? `${wechatClockLabel.value}（${weekday}）` : wechatClockLabel.value;
+        });
+        __s.wechatClockStamp = wechatClockStamp;
         __s.buildRpStoryClockPrompt = () => (__s.currentCharacter.value?.characterMemory
             || (__s.currentCharacter.value?.wechatEnabled && wechatClock.value.established))
-            ? `【当前剧情钟】${wechatClockLabel.value}。RP与微信共用此时刻，打开微信、请求耗时和原地聊天不推进剧情。若本轮确实推进时间，在正文首行写完整公历时标【YYYY年MM月DD日 HH时MM分】，与实际发生的剧情一致；不要无故跳时或倒退。` : '';
+            ? `【当前剧情钟】${wechatClockStamp.value}。RP与微信共用此时刻，按它和课表判断她此刻在做什么；打开微信、请求耗时和原地聊天不推进剧情。若本轮确实推进时间，在正文首行写完整公历时标【YYYY年MM月DD日 HH时MM分】，与实际发生的剧情一致；不要无故跳时或倒退。` : '';
         const wechatSendTimeLabel = computed(() => wechatSendAt.value
             ? `${wxTime.format(wxTime.parse(wechatSendAt.value))} 发送` : '同一时间发送');
         __s.wechatSendTimeLabel = wechatSendTimeLabel;
@@ -520,13 +526,17 @@
             loadedWechatScopeId.value = scope;
             resetRpRecordCursor();
         };
+        const rpTimelineText = message => {
+            const content = String(message.content || '').trim();
+            return message.role === 'user' ? (__s.appendMessageImageDescriptions?.(message, content) ?? content) : content;
+        };
 
         /**
          * 把 RP 侧新产生的消息镜像进统一时间线（channel='rp'）。
          * 在 RP 生成结束时调用；只追加 rpIndex >= 上次记录位的新消息，保证时间顺序。
          * 历史回退/分支切换导致游标越界时自动重建，避免漏记。
          */
-        const recordRpMessages = async (force = false) => {
+        const recordRpMessages = async (force = false, captionedIndexes) => {
             const char = __s.currentCharacter.value;
             if (!char || (!force && !char.wechatEnabled && !char.characterMemory)) return;
             const scope = wechatScopeId();
@@ -534,11 +544,23 @@
             await ensureWechatTimelineLoaded();
             if (scope !== wechatScopeId() || revision !== __s.conversationRevision) return;
             const history = __s.chatHistory.value;
+            let captionChanged = false;
+            if (captionedIndexes?.size) {
+                for (const item of wechatTimeline.value) {
+                    if (item.channel !== 'rp' || item.role !== 'user' || !captionedIndexes.has(item.rpIndex)) continue;
+                    const message = history[item.rpIndex];
+                    if (!message || message.role !== 'user' || (item.rpMsgId && item.rpMsgId !== message.id)) continue;
+                    const content = rpTimelineText(message);
+                    if (item.content === content) continue;
+                    item.content = content;
+                    captionChanged = true;
+                }
+            }
             if (recordedRpCount > history.length) resetRpRecordCursor();
             for (let index = recordedRpCount; index < history.length; index++) {
                 const message = history[index];
                 if (!message || !['user', 'assistant'].includes(message.role)) continue;
-                const content = String(message.content || '').trim();
+                const content = rpTimelineText(message);
                 if (!content) continue;
                 wechatTimeline.value.push({
                     id: generateUUID(),
@@ -554,7 +576,7 @@
             if (history.length > recordedRpCount) {
                 recordedRpCount = history.length;
                 scheduleWechatSave();
-            }
+            } else if (captionChanged) scheduleWechatSave();
         };
         __s.recordRpMessages = recordRpMessages;
 
@@ -633,7 +655,7 @@
 
             const slots = new Map();
             for (const r of resolved) {
-                const content = String(r.entry.message.content || '').trim();
+                const content = rpTimelineText(r.entry.message);
                 const role = r.entry.message.role === 'user' ? 'user' : 'assistant';
                 let item = r.existing;
                 if (item) {
@@ -902,7 +924,7 @@
                 userInfo: __s.buildUserInfoPrompt(),
                 relation: String(char.wechatRelation || '').trim(),
                 scene: String(char.wechatScene || '').trim(),
-                storyClock: `【当前剧情钟】${wechatClockLabel.value}。本轮回复以此为基准；连续消息沿用同一时刻，只有明确选择发送时间才推进。`,
+                storyClock: `【当前剧情钟】${wechatClockStamp.value}。本轮回复以此为基准，按它和课表判断她此刻是否在上课、能不能回；连续消息沿用同一时刻，只有明确选择发送时间才推进。`,
                 stickerRule: wxProtocol.stickerRuleFor(wechatStickerTier()),
                 stickerCatalog: buildWechatStickerCatalog(),
                 mediaPrompt: [mediaPrompt, __s.buildWechatDocumentPrompt?.(), __s.buildGeographyPrompt?.('wechat'), __s.buildHistoryRetrievalPrompt?.('wechat')].filter(Boolean).join('\n'),

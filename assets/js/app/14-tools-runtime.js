@@ -60,7 +60,8 @@
                 : ''
         ].filter(Boolean).join('\n');
         __s.getActiveToolInvocationReminder = getActiveToolInvocationReminder;
-        const buildActiveToolDefinitions = (tools) => tools.map(tool => ({
+        const buildActiveToolDefinitions = (tools) => tools.map(tool => tool === __s.rpImageActiveTool
+            ? __s.rpImageViewTool : ({
             type: 'function',
             function: {
                 name: tool.callName,

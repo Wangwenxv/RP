@@ -33,7 +33,7 @@ process.on('unhandledRejection', () => {});
 
     step('structure');
     const meta = await page.evaluate(() => (window.__CARDS__ || []).map(c => c.name));
-    ok('内联卡片数 = 3', meta.length === 3, meta.join(' / '));
+    ok('内联卡片数与 manifest 一致', meta.length === JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../card/manifest.json'), 'utf8')).length, meta.join(' / '));
     const firstName = await page.evaluate(() => window.__CARDS__[0].name);
     ok('默认打开最近修改的卡', (await page.textContent('#inner h1')).includes(firstName), firstName);
     ok('人物设定已分节', (await page.$$('#sec-personality details.block')).length > 0);

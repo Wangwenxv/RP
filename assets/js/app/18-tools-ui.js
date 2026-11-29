@@ -254,7 +254,7 @@
             return steps;
         };
         __s.getTimelineSteps = getTimelineSteps;
-        const handleActiveToolCallFromAssistant = async (assistantMessage, response, requestUis, requestTools, activeToolDepth) => {
+        const handleActiveToolCallFromAssistant = async (assistantMessage, response, requestUis, requestTools, activeToolDepth, rpImageTurn) => {
             const toolAbort = new AbortController();
             __s.activeToolQueueAbortController = toolAbort;
             __s.activeToolQueueRunning.value = true;
@@ -264,6 +264,12 @@
                 if (activeToolDepth >= ACTIVE_TOOL_MAX_AUTO_CONTINUE) throw new Error('已达到本轮工具调用次数上限');
                 __s.activeToolMessages.push(response.assistantMessage);
                 let geographyQueue = Promise.resolve();
+                let imageQueue = Promise.resolve();
+                const runImageView = args => {
+                    const task = imageQueue.then(() => __s.executeRpImageView(args, rpImageTurn, toolAbort.signal));
+                    imageQueue = task.catch(() => {});
+                    return task;
+                };
                 const runGeography = call => {
                     const task = geographyQueue.then(() => {
                         if (toolAbort.signal.aborted) throw __s.createAbortReason();
@@ -276,16 +282,19 @@
                 const records = await Promise.all(response.toolCalls.map(async (call, position) => {
                     const toolUi = requestUis.get(call.index ?? position);
                     const toolCall = __s.parseNativeActiveToolCall(call, requestTools);
-                    let payload;
+                    let payload, imageParts;
                     try {
                         if (toolAbort.signal.aborted) throw __s.createAbortReason();
                         if (position >= 5) throw new Error('单次最多执行 5 项工具调用');
                         if (toolCall.error) throw new Error(toolCall.error);
-                        if (!__s.getEnabledActiveTools().some(tool => tool.callName === call.function.name)) throw new Error('该工具已关闭');
+                        const isRpImage = toolCall.tool === __s.rpImageActiveTool;
+                        if (!isRpImage && !__s.getEnabledActiveTools().some(tool => tool.callName === call.function.name)) throw new Error('该工具已关闭');
                         toolUi.status = 'running';
                         const isRandom = toolCall.tool.type === ACTIVE_TOOL_RANDOM_TYPE;
                         const isWechat = toolCall.tool.type === ACTIVE_TOOL_WECHAT_TYPE;
-                        const results = toolCall.tool.type === 'history_retrieval'
+                        const imageView = isRpImage ? await runImageView(toolCall.imageArgs) : null;
+                        imageParts = imageView?.parts;
+                        const results = imageView ? [imageView.result] : toolCall.tool.type === 'history_retrieval'
                             ? [await __s.executeHistoryRetrievalTool(call, toolAbort.signal)]
                             : toolCall.tool.type === 'geography'
                             ? [await runGeography(call)]
@@ -316,10 +325,12 @@
                     }
                     toolUi.resultText = JSON.stringify(payload, null, 2);
                     console.info('[工具调用]', { 工具: call.function.name, 状态: payload.status, 条数: toolUi.resultCount, ...(payload.error ? { 错误: payload.error } : {}) });
-                    return { callId: call.id, payload };
+                    return { callId: call.id, payload, imageParts };
                 }));
                 if (toolAbort.signal.aborted) throw __s.createAbortReason();
                 records.forEach(record => __s.appendActiveToolResult(record.callId, record.payload));
+                const imageParts = records.flatMap(record => record.imageParts || []);
+                if (imageParts.length) __s.activeToolMessages.push({ role: 'user', content: imageParts, _contextOrigin: 'rp_image_tool' });
                 const continuationToolUi = toolUis[toolUis.length - 1];
                 if (continuationToolUi.status !== 'error') continuationToolUi.status = 'continuing';
                 __s.activeToolQueueRunning.value = false;
@@ -335,7 +346,8 @@
                 await __s.generateResponse(Date.now(), {
                     activeToolDepth: activeToolDepth + 1,
                     continueAssistantMessageId: assistantMessage.id,
-                    continuationToolCallId: continuationToolUi.id
+                    continuationToolCallId: continuationToolUi.id,
+                    rpImageTurn
                 });
                 if (continuationToolUi.status === 'continuing') continuationToolUi.status = 'done';
                 return true;

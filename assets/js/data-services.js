@@ -907,9 +907,12 @@
                 }
             }
 
+            const displayContent = Array.isArray(message.content)
+                ? message.content.map(part => part.type === 'image_url' ? '[图片像素]' : part.text || '').filter(Boolean).join('\n')
+                : message.content;
             const content = message.tool_calls
-                ? JSON.stringify({ content: message.content, tool_calls: message.tool_calls }, null, 2)
-                : String(message.content || '');
+                ? JSON.stringify({ content: displayContent, tool_calls: message.tool_calls }, null, 2)
+                : String(displayContent || '');
             let renderedContent = escapeHtml(content);
             Array.from(floorInfo.keys()).sort((a, b) => b.length - a.length).forEach(key => {
                 if (!key) return;

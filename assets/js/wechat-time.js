@@ -95,6 +95,8 @@
         const requested = valid(message.storyAt) ? message.storyAt : absolute ?? delayed;
         return valid(requested) && requested >= previous ? requested : previous + STEP;
     }
+    // 星期标签：虚构日历同样按格里历编码，年月日齐全就能推星期，不读系统时钟。
+    const weekday = value => valid(value) ? `周${'日一二三四五六'[new Date(value).getUTCDay()]}` : '';
     function elapsed(ms) {
         const minutes = Math.floor(ms / 60000);
         if (minutes < 1) return `${Math.max(0, Math.floor(ms / 1000))}秒`;
@@ -115,5 +117,5 @@
 愿意回复但会先冷静一小时，可输出 {"messages":[{"type":"text","content":"刚才有点生气","delayMinutes":60}]}；连续短回复不用逐条设时间。按人物和场景选择，别每轮无故跳时。
 发送时间代表该条实际发出时的处境。无法安全通信且没有恢复条件时仍按空回协议处理，不得用未来时间捏造解除限制。messages:[] 不推进剧情钟。
 时间字段是内部发送元数据，不要写入气泡正文。程序直接推进剧情并展示消息，不要求玩家在现实中等待。`;
-    window.RPHubWeChatTime = Object.freeze({ STEP, parse, valid, format, legacyTime, itemTime, rpTime, anchor, metadata, resolve, elapsed, annotate, RULE });
+    window.RPHubWeChatTime = Object.freeze({ STEP, parse, valid, format, legacyTime, itemTime, rpTime, anchor, metadata, resolve, elapsed, weekday, annotate, RULE });
 })();

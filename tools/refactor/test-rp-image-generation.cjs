@@ -127,15 +127,28 @@ test('cancel/scope change rejects late pixels and cannot write into the new conv
     assert.equal(h.assets.size, 0); assert.deepEqual(h.writes, ['char-a']);
     assert.equal(h.s.isAutoImageGenerating.value, false);
 });
-test('RP image resources travel through branch export and import with fresh IDs', async () => {
+test('Generated and uploaded RP images travel through branch export and import with fresh asset IDs', async () => {
     const h = harness(), binding = h.add();
     await h.s.startGeneratedImageTask('http://local/rp-image', false, binding).promise;
-    const branch = { branchId: 'main', messages: [binding.message], wechatTimeline: [] }, B = h.context.window.RPHubBranchChat;
-    const resources = await B.collectResources([branch], 'char-a', h.context.window.RPHubStorage);
+    const assetId = binding.message.generatedImages[0].assetId;
+    const player = { role: 'user', imageAttachments: [{ id: 'photo-fixture', assetId, description: '测试照片' }] };
+    const branch = { branchId: 'main', messages: [binding.message, player], wechatTimeline: [] };
+    const fork = { branchId: 'fork', messages: [player], wechatTimeline: [] };
+    const B = h.context.window.RPHubBranchChat;
+    const uploadResources = await B.collectResources([fork], 'char-a', h.context.window.RPHubStorage);
+    assert.equal(uploadResources.length, 1);
+    assert.equal(uploadResources[0].id, assetId);
+    const resources = await B.collectResources([branch, fork], 'char-a', h.context.window.RPHubStorage);
     assert.equal(resources.length, 1);
-    const parsed = B.parse([branch, ...resources], 2, new Set(['main']));
+    const parsed = B.parse([branch, fork, ...resources], 2, new Set(['main', 'fork']));
     const prepared = await B.prepareResources(parsed, 'char-b', h.context.window.RPHubStorage, () => 'new-image-id');
     assert.equal(prepared.chats.get('main').messages[0].generatedImages[0].assetId, 'new-image-id');
+    for (const branchId of ['main', 'fork']) {
+        const [image] = prepared.chats.get(branchId).messages.at(-1).imageAttachments;
+        assert.equal(image.assetId, 'new-image-id');
+        assert.equal(image.id, 'photo-fixture');
+        assert.equal(image.description, '测试照片');
+    }
     assert.ok(prepared.entries.some(([key, value]) => key === 'wechat_media_blob_new-image-id' && value instanceof Blob));
     h.s.cancelGeneratedImageTasks();
 });

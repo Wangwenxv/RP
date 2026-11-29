@@ -294,7 +294,10 @@
                     || (args.reason !== undefined && typeof args.reason !== 'string')) {
                     throw new Error('工具参数必须为 JSON 对象，reason 为可选字符串');
                 }
-                if (tool.type === ACTIVE_TOOL_RANDOM_TYPE) {
+                if (tool === __s.rpImageActiveTool) {
+                    const imageArgs = __s.parseRpImageViewArgs(call.function.arguments);
+                    Object.assign(parsed, { imageArgs, query: imageArgs.question });
+                } else if (tool.type === ACTIVE_TOOL_RANDOM_TYPE) {
                     if (Object.keys(args).some(key => !['min', 'max', 'reason'].includes(key))) {
                         throw new Error('随机数工具仅接受 min、max 和可选的 reason');
                     }
