@@ -85,6 +85,51 @@ test('local model listing needs no key and cloud presets restore their own mode'
     }
 });
 
+test('image presets keep existing settings and restore independent configurations after a reload', () => {
+    const { G } = harness();
+    const previous = { ...G.PRESETS.yeelo, model: 'custom-image', apiKey: 'fixture-yeelo', size: '1024x1536',
+        referenceMode: 'image_urls', enabled: false };
+    const state = { wechatImageApi: previous };
+    assert.equal(G.selectedPreset(state), 'yeelo');
+    assert.equal(G.selectPreset(state, 'yeelo'), false);
+    assert.equal(G.selectPreset(state, 'openai'), true);
+    assert.equal(state.wechatImageApi.apiKey, '');
+    assert.equal(state.wechatImageApi.enabled, false);
+    Object.assign(state.wechatImageApi, { baseUrl: 'https://proxy.example/v1', apiKey: 'fixture-openai', model: 'my-image-model' });
+    G.selectPreset(state, 'local');
+    assert.equal(G.ready({ ...state.wechatImageApi, enabled: true }), true);
+    assert.equal(state.wechatImageApi.apiKey, '');
+    Object.assign(state.wechatImageApi, { baseUrl: 'http://127.0.0.1:17865/v1', characterStrength: 0.48 });
+    const reloaded = JSON.parse(JSON.stringify(state));
+    assert.equal(G.selectedPreset(reloaded), 'local');
+    G.selectPreset(reloaded, 'yeelo');
+    assert.equal(reloaded.wechatImageApi.apiKey, 'fixture-yeelo');
+    assert.equal(reloaded.wechatImageApi.model, 'custom-image');
+    assert.equal(reloaded.wechatImageApi.size, '1024x1536');
+    assert.equal(reloaded.wechatImageApi.referenceMode, 'image_urls');
+    reloaded.wechatImageApi.apiKey = '';
+    G.selectPreset(reloaded, 'openai');
+    assert.equal(reloaded.wechatImageApi.apiKey, 'fixture-openai');
+    assert.equal(reloaded.wechatImageApi.baseUrl, 'https://proxy.example/v1');
+    assert.equal(reloaded.wechatImageApi.model, 'my-image-model');
+    G.selectPreset(reloaded, 'local');
+    assert.equal(reloaded.wechatImageApi.characterStrength, 0.48);
+    assert.equal(reloaded.wechatImageApi.baseUrl, 'http://127.0.0.1:17865/v1');
+    G.selectPreset(reloaded, 'yeelo');
+    assert.equal(reloaded.wechatImageApi.apiKey, '');
+});
+
+test('legacy custom image endpoints remain selectable after using a built-in preset', () => {
+    const { G } = harness();
+    const state = { wechatImageApi: { ...G.PRESETS.openai, baseUrl: 'https://legacy.example/v1', apiKey: 'fixture-legacy' } };
+    assert.equal(G.selectedPreset(state), 'custom');
+    G.selectPreset(state, 'sta1n');
+    assert.equal(state.wechatImageApi.apiKey, '');
+    G.selectPreset(state, 'custom');
+    assert.equal(state.wechatImageApi.baseUrl, 'https://legacy.example/v1');
+    assert.equal(state.wechatImageApi.apiKey, 'fixture-legacy');
+});
+
 test('SQX local model is scoped to the SQX card when she is in frame', async () => {
     const { G, c, requests } = harness();
     const config = { ...c, model: c.model + '-sqx' };
@@ -96,4 +141,33 @@ test('SQX local model is scoped to the SQX card when she is in frame', async () 
     assert.equal(JSON.parse(requests[0].options.body).model, config.model);
     assert.equal(G.characterRequest(config, { ...portrait, selfPortrait: false }, card).config.model, c.model);
     assert.equal(G.characterRequest(config, portrait, { name: '其他角色' }).config.model, c.model);
+});
+
+test('RP defaults route SQX portraits to the character model and send strengths with the references', async () => {
+    const { G, c, requests } = harness();
+    const card = { data: { name: '苏祈雪', imageReferences: [
+        { id: 'face', name: 'sqx1.jpg', kind: 'character', dataUrl: 'data:image/png;base64,' + png }
+    ] } };
+    const intent = { mode: 'generate', prompt: '课后围巾自拍', selfPortrait: true };
+    const initial = G.characterRequest(c, intent, card);
+    assert.equal(initial.config.model, c.model + '-sqx');
+    const defaults = G.payload(initial.config, initial.prompt).body;
+    assert.equal(defaults.consistency_strength, 0.70);
+    assert.equal(defaults.character_strength, 0.35);
+    const request = G.characterRequest({ ...c, consistencyStrength: 0, characterStrength: 0.42 }, intent, card);
+    await G.generate({ ...request.config, requestSource: 'wechat' }, request.prompt);
+    const form = requests[0].options.body;
+    assert.equal(form.get('model'), c.model + '-sqx');
+    assert.equal(form.get('consistency_strength'), '0');
+    assert.equal(form.get('character_strength'), '0.42');
+    assert.equal(form.get('source'), 'wechat');
+    assert.equal(form.get('image[]').name, 'sqx1.jpg');
+    assert.equal(form.get('reference_roles'), '["identity"]');
+    const scenery = G.characterRequest(c, { ...intent, selfPortrait: false }, card);
+    const body = G.payload(scenery.config, scenery.prompt).body;
+    assert.equal(body.model, c.model);
+    assert.equal(body.consistency_strength, undefined);
+    assert.equal(body.character_strength, undefined);
+    assert.equal(G.characterRequest({ ...c, autoSqxLora: false }, intent, card).config.model, c.model);
+    assert.equal(G.characterRequest(c, intent, { name: '其他角色' }).config.model, c.model);
 });

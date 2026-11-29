@@ -18,7 +18,7 @@
         const M = window.RPHubWeChatMedia, clean = M.normalizeIntent(intent);
         if (clean.mode !== 'generate') throw new Error('世界图片目前使用 generate 生图模式');
         const G = window.RPHubImageGeneration, request = G.characterRequest(config, clean, card, sceneContext);
-        const image = await M.rasterize(await G.generate(request.config, request.prompt, signal), { signal });
+        const image = await M.rasterize(await G.generate({ ...request.config, requestSource: 'world' }, request.prompt, signal), { signal });
         const media = { assetId: id, source: 'generate', caption: M.shortText(clean.description || '生成的场景图片'),
             captionSource: 'generation_prompt', usage: clean.usage };
         const asset = { media, dataUrl: await M.blobToDataURL(image.blob), thumbUrl: await M.blobToDataURL(image.thumb) };

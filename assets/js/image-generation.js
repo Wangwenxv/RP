@@ -2,7 +2,8 @@
 (function () {
     const DEFAULTS = Object.freeze({ enabled: true, baseUrl: 'https://sta1n.ai/v1', apiKey: '',
         model: 'nai-diffusion-4-5-full:k_dpmpp_2m', protocol: 'sta1n-nai', size: '1024x1024',
-        referenceMode: 'none', referenceEndpoint: 'images/edits', responseFormat: 'auto', localService: false });
+        referenceMode: 'none', referenceEndpoint: 'images/edits', responseFormat: 'auto', localService: false,
+        autoSqxLora: true, consistencyStrength: 0.70, characterStrength: 0.35 });
     const PRESETS = Object.freeze({
         yeelo: { baseUrl: 'https://img.yeelo.fun/v1/images/generations', model: 'gpt-image-2.6', protocol: 'openai-images', size: '1024x1024', referenceMode: 'image_data_urls', referenceEndpoint: 'images/edits', responseFormat: 'b64_json', localService: false },
         openai: { baseUrl: 'https://api.openai.com/v1', model: 'gpt-image-1', protocol: 'openai-images', size: '1024x1024', referenceMode: 'multipart', referenceEndpoint: 'images/edits', responseFormat: 'auto', localService: false },
@@ -10,6 +11,34 @@
         sta1n: { ...DEFAULTS }
     });
     const config = settings => ({ ...DEFAULTS, ...(settings?.wechatImageApi || {}) });
+    const presetExists = name => Object.hasOwn(PRESETS, name);
+    const imageOrigin = value => {
+        try { return new URL(value).origin; }
+        catch (_) { return ''; }
+    };
+    function selectedPreset(settings) {
+        const selected = settings.wechatImagePreset;
+        if (selected === 'custom' || presetExists(selected)) return selected;
+        const current = config(settings);
+        if (current.localService === true) return 'local';
+        const origin = imageOrigin(current.baseUrl);
+        return Object.keys(PRESETS).find(name => name !== 'local' && origin === imageOrigin(PRESETS[name].baseUrl)) || 'custom';
+    }
+    function selectPreset(settings, name) {
+        const current = selectedPreset(settings);
+        const profiles = { ...settings.wechatImageProfiles };
+        if (name === current || (!presetExists(name) && (name !== 'custom' || !Object.hasOwn(profiles, name)))) return false;
+        const { enabled, ...previous } = config(settings);
+        if (previous.localService) previous.apiKey = '';
+        const next = { ...DEFAULTS, ...PRESETS[name], ...(Object.hasOwn(profiles, name) ? profiles[name] : null), enabled };
+        if (next.localService) next.apiKey = '';
+        delete profiles[name];
+        profiles[current] = previous;
+        settings.wechatImageProfiles = profiles;
+        settings.wechatImageApi = next;
+        settings.wechatImagePreset = name;
+        return true;
+    }
     const isLocalService = value => {
         if (value?.localService !== true || value.protocol !== 'openai-images') return false;
         try {
@@ -57,11 +86,12 @@
     const referencePurpose = ref => ref.generationPurpose || (ref.kind === 'scene' ? 'scene' : ref.purpose || 'identity');
     const identityReferencesOf = card => referencesOf(card).filter(ref => referencePurpose(ref) === 'identity');
     const sqxModel = PRESETS.local.model + '-sqx';
-    const usesSqxModel = c => isLocalService(c) && c.model === sqxModel;
-    const isSqxCard = card => (card?.data || card)?.name === '苏祈雪';
+    const usesSqxModel = c => usesImageCenter(c) && String(c.model).trim() === sqxModel;
+    const routesSqx = c => usesImageCenter(c) && (usesSqxModel(c) || c.autoSqxLora !== false);
+    const isSqxCard = card => String((card?.data || card)?.name || '').trim() === '苏祈雪';
     const appearancePrompt = '【外貌与造型】人物身份参考图定义角色的稳定外貌，卡面外貌文字作补充；冲突时以身份参考像素为准。发型长度、发色、衣着、妆容和配饰是可变造型：本轮明确发生的变化优先；没有本轮变化时沿用身份参考中的造型，旧卡的齐肩/短发等只作无参考时的默认值。历史照片展示过去的造型，不会自动改变现在。表情、透视、光线、年龄和体态可以影响脸部观感，不能单靠发型或通用的漂亮、小脸、大眼判断人物相同。风格/姿势参考只借鉴其用途，不作为本人长相依据；人物参考背景和道具仍需当前场景支持。';
     const hasPortrait = (card, c) => (c?.protocol !== 'sta1n-nai' && identityReferencesOf(card).length > 0)
-        || (usesSqxModel(c) && isSqxCard(card)) || !!identityOf(card);
+        || (routesSqx(c) && isSqxCard(card)) || !!identityOf(card);
     const formatPrompt = c => c?.protocol === 'sta1n-nai'
         ? '【生图格式：NAI 标签组】prompt 使用英文逗号分隔的绘图标签，按原人设描述外貌与本轮场景。正面标签、通用负面提示词、画师和采样器由生图适配器组织，不写进角色人设，也不要在 prompt 里混入负面段落。此协议不支持参考图像素。'
         : usesImageCenter(c)
@@ -195,7 +225,8 @@
         const selected = [...new Map([...portraits, ...scenes].map(r => [r.id, r])).values(), ...generationReferences];
         if (selected.length > 16) throw new Error('人物、地点和聊天参考合计最多16张');
         const config = { ...c, referenceImages: c.protocol === 'sta1n-nai' ? [] : selected };
-        if (usesSqxModel(c) && (intent.selfPortrait !== true || !isSqxCard(card))) config.model = PRESETS.local.model;
+        if (routesSqx(c) && intent.selfPortrait === true && isSqxCard(card)) config.model = sqxModel;
+        else if (usesSqxModel(c)) config.model = PRESETS.local.model;
         const profile = intent.selfPortrait === true && c.protocol === 'sta1n-nai' ? identityOf(card) : null;
         let prompt = String(intent.prompt || '').trim();
         if (compact) return { config, prompt };
@@ -249,6 +280,14 @@
         }
         return validateReferences(resolved);
     }
+    function loraStrength(value, label) {
+        if (value === undefined || value === null || value === '') return undefined;
+        if (!['number', 'string'].includes(typeof value) || !String(value).trim()
+            || !Number.isFinite(Number(value)) || Number(value) < 0 || Number(value) > 1) {
+            throw new Error(`${label} 强度须为 0 到 1 之间的数字`);
+        }
+        return Number(value);
+    }
     function payload(c, prompt) {
         prompt = String(prompt || '').replace(/\s+/g, ' ').trim();
         const limit = c.protocol === 'sta1n-nai' ? 1500 : 6000;
@@ -260,6 +299,11 @@
         const refs = validateReferences(c.referenceImages || []);
         if (c.protocol === 'openai-images') {
             const body = { model, prompt, n: 1, size: c.size };
+            if (usesImageCenter(c)) {
+                if (refs.length) body.consistency_strength = loraStrength(c.consistencyStrength, 'GH');
+                if (usesSqxModel(c)) body.character_strength = loraStrength(c.characterStrength, 'SQX');
+                if (c.requestSource) body.source = c.requestSource;
+            }
             if (isLocalService(c) && c.size !== 'auto' && c.size.split('x').map(Number).some(value => value < 256 || value % 32)) {
                 throw new Error('本机生图宽和高须至少为 256，且为 32 的倍数');
             }
@@ -434,8 +478,16 @@
             let body = JSON.stringify(request.body);
             if (request.files) {
                 body = new FormData();
-                for (const [key, value] of Object.entries(request.body)) body.append(key, Array.isArray(value) ? JSON.stringify(value) : String(value));
-                for (const [index, ref] of request.files.entries()) body.append('image[]', await imageBlob(decode(ref.dataUrl)), `reference-${index + 1}.${ref.dataUrl.includes('image/jpeg') ? 'jpg' : ref.dataUrl.includes('image/webp') ? 'webp' : 'png'}`);
+                for (const [key, value] of Object.entries(request.body)) {
+                    if (value !== undefined) body.append(key, Array.isArray(value) ? JSON.stringify(value) : String(value));
+                }
+                for (const [index, ref] of request.files.entries()) {
+                    const image = await imageBlob(decode(ref.dataUrl));
+                    const ext = { 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/png': 'png' }[image.type];
+                    const name = usesImageCenter(c) && typeof ref.name === 'string' ? ref.name.split(/[\\/]/).pop().trim() : '';
+                    const filename = name ? (/\.(?:jpe?g|png|webp)$/i.test(name) ? name : `${name}.${ext}`) : `reference-${index + 1}.${ext}`;
+                    body.append('image[]', image, filename);
+                }
             } else headers['Content-Type'] = 'application/json';
             if (local) return localGenerate(c, body, headers, signal, onProgress);
             const response = await fetch(url, { method: 'POST', signal, credentials: 'omit', headers, body });
@@ -465,5 +517,5 @@
         if (!intent || typeof intent.prompt !== 'string' || intent.selfPortrait !== undefined && typeof intent.selfPortrait !== 'boolean') throw new Error('正文插图参数无效');
         return { ...intent, mode: 'generate' };
     };
-    window.RPHubImageGeneration = Object.freeze({ DEFAULTS, PRESETS, SCENE_SCHEMA, GENERATION_REFERENCE_SCHEMA, normalizeGenerationReferences, generationReferencePrompt, supportsReferenceImages, normalizeScene, assertSceneIntent, naturalScenePrompt, worldSceneContext, config, ready, base, endpoint, payload, candidates, generate, models, prompt, promptFor, formatPrompt, referencesOf, referencePurpose, identityReferencesOf, appearancePrompt, validateReferences, resolveReferences, hasPortrait, inlineIntent, identityOf, identityPrompt, assertIdentityIntent, characterRequest });
+    window.RPHubImageGeneration = Object.freeze({ DEFAULTS, PRESETS, SCENE_SCHEMA, GENERATION_REFERENCE_SCHEMA, normalizeGenerationReferences, generationReferencePrompt, supportsReferenceImages, normalizeScene, assertSceneIntent, naturalScenePrompt, worldSceneContext, config, selectedPreset, selectPreset, ready, base, endpoint, payload, candidates, generate, models, prompt, promptFor, formatPrompt, referencesOf, referencePurpose, identityReferencesOf, appearancePrompt, validateReferences, resolveReferences, hasPortrait, inlineIntent, identityOf, identityPrompt, assertIdentityIntent, characterRequest, usesImageCenter });
 })();

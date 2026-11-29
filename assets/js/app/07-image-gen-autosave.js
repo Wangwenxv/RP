@@ -172,7 +172,7 @@
                     message.generatedImages[index] = { prompt, status: 'pending' };
                     await save();
                     publish({ status: 'running' });
-                    const blob = await G.generate(request.config, request.prompt, controller.signal, progress => {
+                    const blob = await G.generate({ ...request.config, requestSource: 'rp' }, request.prompt, controller.signal, progress => {
                         check();
                         publish({ status: 'running', ...progress });
                     }); check();

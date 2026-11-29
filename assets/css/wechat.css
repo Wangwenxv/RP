@@ -1068,6 +1068,12 @@
     cursor: pointer;
 }
 
+.image-service-preset[aria-pressed="true"] {
+    outline: 2px solid currentColor;
+    outline-offset: -2px;
+    font-weight: 600;
+}
+
 .wx-ghost--full {
     width: 100%;
 }

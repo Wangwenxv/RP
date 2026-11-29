@@ -87,6 +87,8 @@
             fontSize: window.innerWidth > 768 ? 16 : 14,
             imageGenKey: '',
             wechatImageApi: { ...window.RPHubImageGeneration.DEFAULTS },
+            wechatImagePreset: '',
+            wechatImageProfiles: {},
             imageStyle: 'vertical',
             customImageArtists: '',
             imageModel: 'nai-diffusion-4-5-full',
@@ -117,6 +119,12 @@
             { value: 'image_urls', label: 'JSON · image_urls（需服务支持 Data URL）' }, { value: 'multipart', label: '文件上传 · image[]（OpenAI）' }, { value: 'chat-content', label: 'Chat · image_url 内容块' }];
         __s.imageResponseFormats = [{ value: 'auto', label: '服务默认（不发送此参数）' }, { value: 'url', label: '图片 URL' }, { value: 'b64_json', label: 'Base64 图片' }];
         __s.imageReferenceEndpoints = [{ value: 'images/edits', label: '/images/edits' }, { value: 'images/generations', label: '/images/generations' }];
+        __s.showImageCenterLora = computed(() => window.RPHubImageGeneration.usesImageCenter(settings.wechatImageApi));
+        __s.imageServicePreset = computed(() => window.RPHubImageGeneration.selectedPreset(settings));
+        const imageServicePresets = [{ id: 'local', label: '本机 Qwen 2.1 Turbo（试验）' },
+            { id: 'yeelo', label: 'YeeMagine · gpt-image-2.6' }, { id: 'openai', label: 'OpenAI Images' }, { id: 'sta1n', label: 'STA1N NAI' }];
+        __s.imageServicePresets = computed(() => __s.imageServicePreset.value === 'custom' || Object.hasOwn(settings.wechatImageProfiles || {}, 'custom')
+            ? [...imageServicePresets, { id: 'custom', label: '自定义' }] : imageServicePresets);
         __s.localImageStudioUrl = computed(() => {
             const G = window.RPHubImageGeneration;
             const config = G.config(settings);
@@ -124,15 +132,11 @@
             return new URL('/studio', config.baseUrl).href;
         });
         __s.applyImageServicePreset = name => {
-            const preset = window.RPHubImageGeneration.PRESETS[name]; if (!preset) return;
-            const { apiKey: unused, enabled: unusedEnabled, ...options } = preset;
-            try { if (new URL(options.baseUrl).origin !== new URL(settings.wechatImageApi.baseUrl).origin) settings.wechatImageApi.apiKey = ''; }
-            catch (_) { settings.wechatImageApi.apiKey = ''; }
-            Object.assign(settings.wechatImageApi, options);
-            if (name === 'local') settings.wechatImageApi.apiKey = '';
-            else delete settings.wechatImageApi.timeoutMs;
-            __s.wechatImageModels.value = [{ value: options.model, label: options.model }];
-            __s.wechatImageModelStatus.value = name === 'local' ? '先运行 RP-image-center 的 start.cmd，再读取可用模型。可打开调试台查看任务与成图。' : '已选择服务，请填写对应 API Key；模型名称和参考图能力以服务商为准。';
+            if (!window.RPHubImageGeneration.selectPreset(settings, name)) return;
+            const { model, localService, apiKey } = settings.wechatImageApi;
+            __s.wechatImageModels.value = model ? [{ value: model, label: model }] : [];
+            __s.wechatImageModelStatus.value = localService ? '可打开本机生图调试台查看任务与成图。'
+                : apiKey ? '已恢复此服务的配置。' : '请填写此服务的 API Key。';
         };
         __s.loadWechatImageModels = async () => {
             if (__s.wechatImageModelsLoading.value) return;
@@ -281,9 +285,10 @@
             const iframe = document.querySelector('iframe[src*="character"]');
             if (iframe && iframe.contentWindow) {
                 try {
+                    const { wechatImageProfiles, ...generatorSettings } = settings;
                     const syncData = {
                         type: 'SYNC_SETTINGS',
-                        settings: JSON.parse(JSON.stringify(settings))
+                        settings: JSON.parse(JSON.stringify(generatorSettings))
                     };
                     iframe.contentWindow.postMessage(syncData, '*');
                 } catch (e) {

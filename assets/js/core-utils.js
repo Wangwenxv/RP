@@ -720,6 +720,8 @@ window.RPHubUtils = {
             personality: character.personality || '',
             first_mes: character.first_mes || '',
             creator_notes: character.creator_notes || character.creatorcomment || character.creator_comment || '',
+            characterMemory: window.RPHubCharacterMemory?.normalize(character.characterMemory
+                ?? character.extensions?.rp_hub_character_memory ?? source.extensions?.rp_hub_character_memory) ?? null,
             geography: cloneJsonValue(character.extensions?.rp_hub_geography || source.extensions?.rp_hub_geography || character.geography, null),
             imageIdentity: normalizeImageIdentity(Object.hasOwn(character, 'imageIdentity') ? character.imageIdentity
                 : character.extensions?.rp_hub_image_identity ?? source.extensions?.rp_hub_image_identity),
@@ -808,6 +810,7 @@ window.RPHubUtils = {
             : [];
         const imageIdentity = normalizeImageIdentity(character.imageIdentity);
         const imageReferences = normalizeImageReferences(character.imageReferences);
+        const characterMemory = window.RPHubCharacterMemory?.normalize(character.characterMemory);
 
         const data = {
             name: character.name,
@@ -818,6 +821,7 @@ window.RPHubUtils = {
             ...(includeUiTemplates ? { uiTemplates } : {}),
             extensions: {
                 rp_hub_watermark: 'rp-hub',
+                ...(characterMemory ? { rp_hub_character_memory: characterMemory } : {}),
                 ...(character.geography ? { rp_hub_geography: cloneJsonValue(character.geography, null) } : {}),
                 ...(imageIdentity ? { rp_hub_image_identity: imageIdentity } : {}),
                 ...(imageReferences.length ? { rp_hub_image_references: imageReferences } : {}),

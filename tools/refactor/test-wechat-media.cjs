@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const { webcrypto } = require('node:crypto');
+const { createHash, webcrypto } = require('node:crypto');
 const ROOT = path.resolve(__dirname, '../..');
 const read = name => fs.readFileSync(path.join(ROOT, 'assets/js', name), 'utf8');
 const plain = value => JSON.parse(JSON.stringify(value));
@@ -21,7 +21,7 @@ function harness(respond = async () => ({ content: '{"messages":[]}' })) {
     deleteStoredValue: async key => stored.delete(key)
   };
   const context = vm.createContext({
-    window: { location: { href: 'http://local/' }, RPHubStorage: storage }, console, Blob, DOMException, AbortController, URL, crypto: webcrypto, navigator: { onLine: false },
+    window: { location: { href: 'http://local/' }, RPHubStorage: storage }, console, Blob, DOMException, AbortController, AbortSignal, URL, crypto: webcrypto, navigator: { onLine: false },
     ref: value => ({ value }), reactive: value => value, computed: getter => ({ get value() { return getter(); } }), watch() {},
     nextTick: async () => {}, requestAnimationFrame: fn => fn(), document: { getElementById: () => null },
     setTimeout: fn => setTimeout(fn, 0), clearTimeout, setInterval: () => 1, clearInterval() {},
@@ -61,6 +61,7 @@ function harness(respond = async () => ({ content: '{"messages":[]}' })) {
     }
   };
   vm.runInContext(read('wechat-time.js'), context);
+  vm.runInContext(read('character-memory.js'), context);
   vm.runInContext(read('wechat-protocol.js'), context);
   vm.runInContext(read('app/25-wechat.js'), context); context.window.RPHubAppSections.wechat(s);
   vm.runInContext(read('app/27-wechat-media.js'), context); context.window.RPHubAppSections.wechatMedia(s);
@@ -71,6 +72,80 @@ function harness(respond = async () => ({ content: '{"messages":[]}' })) {
 
 const referencePixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1kAAAAASUVORK5CYII=';
 const characterRef = id => ({ id, name: id, kind: 'character', description: '角色外貌参考，非现场记录', dataUrl: referencePixel });
+
+const diaryFixture = { markdown: '2024.10.28\n线索：海边、粉紫球衣、指镜头\n海边风大，她穿粉紫球衣，伸手指镜头。他说，看都看完了。' };
+
+test('改名上传的同一份照片匹配日记，文件名和摘要都留在本地', async () => {
+  const h = harness(async () => ({ content: '{"messages":[{"type":"text","content":"你又来"}]}' }));
+  const originalBytes = 'archived image bytes';
+  const digest = createHash('sha256').update(originalBytes).digest('hex');
+  const renamed = Object.assign(new Blob([originalBytes]), { name: 'cd5e85c7a95c4359be1682e4adfbc001.jpg' });
+  h.s.currentCharacter.value.characterMemory = { markdown: '<!-- rp-hub-photo-index: card/album.photos.json -->\n' + diaryFixture.markdown };
+  h.context.document.baseURI = 'http://local/';
+  h.context.fetch = async url => {
+    assert.equal(url.pathname, '/card/album.photos.json');
+    return { ok: true, json: async () => ({ [digest]: '2024.10.28' }) };
+  };
+  await h.s.handleWechatImageSelection({ target: { files: [renamed] } });
+  await h.send('怎么每次都来这一套');
+
+  const image = h.s.wechatTimeline.value.find(item => item.type === 'image');
+  assert.equal(image.media.sourceDigest, digest);
+  const wire = JSON.stringify(h.requests[0].messages);
+  assert.ok(wire.includes('【本轮照片对应的角色日记】') && wire.includes('看都看完了'));
+  assert.ok(!wire.includes(renamed.name) && !wire.includes(digest));
+  assert.match(h.requests[0].messages.at(-1).content, /接住对方话里的意思/);
+});
+
+for (const score of [89, 90]) test(`照片类比保留图片前后两句，${score}分时${score === 90 ? '查' : '跳过'}同一次经历`, async () => {
+  const h = harness(async (_options, count) => count === 1
+    ? { toolCalls: [{ id: 'identify', type: 'function', function: { name: 'tool_view_character_reference', arguments: '{"question":"核对相片"}' } }] }
+    : { content: '{"messages":[{"type":"text","content":"海边那次啊"}]}' });
+  h.s.currentCharacter.value.characterMemory = diaryFixture;
+  h.s.currentCharacter.value.imageReferences = [characterRef('a')];
+  h.s.wechatTimeline.value = [
+    { id: 'first', channel: 'wechat', role: 'user', type: 'text', content: '你现在个傻子' },
+    { id: 'picture', channel: 'wechat', role: 'user', type: 'image', content: referencePixel }
+  ];
+  const tracked = h.s.requestTrackedChatCompletion;
+  h.s.requestTrackedChatCompletion = async options => {
+    if (options.requestLabel !== '微信独立画面核对') return tracked(options);
+    h.requests.push(structuredClone({ ...options, signal: undefined }));
+    return { content: JSON.stringify({ observations: [{ imageId: 'picture', hasPerson: true, score, details: '五官一致', memoryCues: '粉紫球衣 风吹头发 指镜头' }], differences: [], uncertainties: [] }) };
+  };
+  await h.send('就跟这张照片一样');
+  assert.deepEqual(h.requests.map(r => r.requestLabel), ['微信回复', '微信独立画面核对', '微信工具续写']);
+  assert.match(JSON.stringify(h.requests[0].messages), /你现在个傻子.*就跟这张照片一样/);
+  assert.match(h.requests[1].messages.find(m => m.content?.includes?.('【玩家本轮原话】')).content, /你现在个傻子\n就跟这张照片一样/);
+  const recalled = h.requests[2].messages.find(m => m.role === 'system' && m.content.includes('【按照片线索找到的日记候选】'));
+  if (score === 90) {
+    assert.match(recalled.content, /"imageId":"picture".*"date":"2024\.10\.28".*看都看完了/);
+    assert.match(h.requests[2].messages.at(-1).content, /最终发出的至少一条微信要接住他在比的那件事/);
+  } else assert.equal(recalled, undefined);
+  assert.doesNotMatch(JSON.stringify(h.s.wechatTimeline.value), /日记候选/);
+});
+
+test('含蓄文字可以主动搜角色日记，普通梗图可直接接话', async () => {
+  const h = harness(async (_options, count) => count === 1
+    ? { toolCalls: [{ id: 'recall', type: 'function', function: { name: 'tool_search_character_memory', arguments: '{"query":"海边 粉紫球衣 指镜头"}' } }] }
+    : { content: '{"messages":[{"type":"text","content":"你还提海边那次"}]}' });
+  h.s.currentCharacter.value.characterMemory = diaryFixture;
+  await h.send('又来这一套');
+  assert.ok(h.requests[0].tools.some(tool => tool.function.name === 'tool_search_character_memory'));
+  assert.ok(!h.requests[0].tools.some(tool => tool.function.name === 'tool_search_history'));
+  const result = JSON.parse(h.requests[1].messages.find(m => m.tool_call_id === 'recall').content);
+  assert.equal(result.entries[0].date, '2024.10.28');
+  assert.match(h.requests[1].messages.at(-1).content, /接住对方话里的意思/);
+  assert.match(h.requests[1].messages.at(-1).content, /眼下只用当前剧情支持的地点、在场者和动作/);
+
+  const meme = harness(async () => ({ content: '{"messages":[{"type":"text","content":"说我像这只狗？"}]}' }));
+  meme.s.currentCharacter.value.characterMemory = diaryFixture;
+  meme.s.currentCharacter.value.imageReferences = [characterRef('a')];
+  meme.s.wechatPendingImage.value = referencePixel;
+  await meme.send('你跟这个一模一样');
+  assert.equal(meme.requests.length, 1);
+  assert.doesNotMatch(JSON.stringify(meme.requests[0].messages), /按照片线索找到的日记候选|本轮照片对应的角色日记|接住对方话里的意思/);
+});
 
 test('七图子问题保留原话和图片顺序，不带人设或主模型的改写问题', async () => {
   for (const separate of [false, true]) {
@@ -88,6 +163,10 @@ test('七图子问题保留原话和图片顺序，不带人设或主模型的�
     const result = await h.s.executeWechatReferenceTool(call, undefined, budget);
     assert.equal(h.requests.length, 1);
     const request = h.requests[0];
+    assert.match(request.messages[0].content, /score是0至100的数字.*才给90分或以上/);
+    assert.match(request.messages[0].content, /确定是不同的人时，给80分至不足90分/);
+    assert.match(request.messages[0].content, /整体不相似.*给低于80分.*无法分辨本人和相似者时，score为null/);
+    assert.doesNotMatch(request.messages[0].content, /verdict|likely|not_applicable/);
     assert.match(request.messages[1].content, /前3张.*后4张/);
     assert.equal(request.messages[1].content.split('【玩家本轮原话】\n')[1], original);
     assert.doesNotMatch(JSON.stringify(request.messages), /人设哨兵|主模型改写的问题/);
@@ -124,30 +203,31 @@ test('两种查看工具规范化#消息ID，仍拒绝其他会话和重复前�
   await assert.rejects(h.s.executeWechatReferenceTool({ function: { arguments: '{"messageId":"other-branch","question":"画面"}' } }), /当前会话/);
 });
 
-test('参考图不能给same，错误结果不会保存为视觉依据', async () => {
+test('参考图上的评分会丢弃，只有待判断图能保存视觉依据', async () => {
   const h = harness(); h.s.currentCharacter.value.imageReferences = [characterRef('a')];
   h.s.wechatTimeline.value = [{ id: 'new', channel: 'wechat', role: 'user', type: 'image', content: 'data:image/png;base64,new' }];
   h.s.requestTrackedChatCompletion = async options => {
     const parsed = JSON.parse(visualCheckReply(options).content);
-    parsed.observations.find(i => i.imageId.startsWith('reference:')).verdict = 'same';
+    Object.assign(parsed.observations.find(i => i.imageId.startsWith('reference:')), { score: 100, hasPerson: true });
     return { content: JSON.stringify(parsed) };
   };
   const result = await h.s.executeWechatReferenceTool({ function: { arguments: '{"question":"比对"}' } });
-  assert.match(result.content, /本轮核对失败/);
-  assert.equal(h.s.wechatTimeline.value[0].media?.visualEvidence, undefined);
+  assert.doesNotMatch(result.content, /本轮核对失败|"score":100/);
+  assert.equal(h.s.wechatTimeline.value[0].media.visualEvidence.score, null);
 });
 
 test('子问题只返回待判断图即可，不强制重述参考图', async () => {
   const h = harness(); h.s.currentCharacter.value.imageReferences = ['a', 'b', 'c'].map(characterRef);
   h.s.wechatTimeline.value = [{ id: 'new', channel: 'wechat', role: 'user', type: 'image', content: 'data:image/png;base64,new' }];
-  h.s.requestTrackedChatCompletion = async () => ({ content: JSON.stringify({ observations: [{ imageId: 'new', verdict: 'same', details: '可见人物与参考相符' }], differences: [], uncertainties: [] }) });
+  h.s.requestTrackedChatCompletion = async () => ({ content: JSON.stringify({ observations: [{ imageId: 'new', hasPerson: true, score: 95, details: '可见人物与参考相符' }], differences: [], uncertainties: [] }) });
   const result = await h.s.executeWechatReferenceTool({ function: { arguments: '{"question":"比对照片"}' } });
   assert.match(result.content, /独立视觉比对/);
   assert.doesNotMatch(result.content, /本轮核对失败/);
-  assert.equal(h.s.wechatTimeline.value[0].media.visualEvidence.verdict, 'same');
+  assert.equal(h.s.wechatTimeline.value[0].media.visualEvidence.version, 2);
+  assert.equal(h.s.wechatTimeline.value[0].media.visualEvidence.score, 95);
 });
 
-test('真实第二轮结构化差异结果完整交给工具续写和JSON修正，不再丢掉本人结论', async () => {
+test('旧版未评分的逐图理由和结构化差异完整传递，去掉旧标签并保留未知归属', async () => {
   const raw = fs.readFileSync(path.join(__dirname, 'fixtures/wechat-visual-structured-differences.txt'), 'utf8');
   const h = harness(async (_options, count) => count === 1
     ? { toolCalls: [{ id: 'reference', type: 'function', function: { name: 'tool_view_character_reference', arguments: '{"question":"核对四张照片"}' } }] }
@@ -167,14 +247,14 @@ test('真实第二轮结构化差异结果完整交给工具续写和JSON修正�
   assert.deepEqual(h.requests.map(r => r.requestLabel), ['微信回复', '微信独立画面核对', '微信工具续写', '微信回复修正']);
   for (const request of h.requests.slice(2)) {
     const tool = request.messages.find(m => m.role === 'tool' && m.tool_call_id === 'reference');
-    assert.ok(tool.content.includes(raw), '完整保留子请求的content原文，包括代码块、逐图理由与差异列表');
-    assert.doesNotMatch(tool.content, /本轮核对失败/);
+    assert.doesNotMatch(tool.content, /本轮核对失败|"verdict"/);
+    for (const item of [...parsed.observations, ...parsed.differences]) assert.ok(tool.content.includes(item.details));
     assert.match(request.messages.at(-1).content, /本轮照片回复归属/);
-    assert.match(request.messages.at(-1).content, /"photo":2,"imageId":"03493178-2efe-40d0-bc96-7c7bb7be4526","verdict":"different","identity":"非本人"/);
+    assert.match(request.messages.at(-1).content, /"photo":2,"imageId":"03493178-2efe-40d0-bc96-7c7bb7be4526","score":null,"identity":"未知"/);
   }
-  assert.deepEqual(plain(h.s.wechatTimeline.value.filter(i => i.type === 'image').map(i => i.media.visualEvidence.verdict)), ['same', 'different', 'same', 'same']);
+  assert.ok(h.s.wechatTimeline.value.filter(i => i.type === 'image').every(i => !Object.hasOwn(i.media.visualEvidence, 'verdict')));
   const photos = JSON.parse(h.requests[2].messages.at(-1).content.split('\n')[1]).photos;
-  assert.deepEqual(photos.map(p => p.identity), ['本人', '非本人', '本人', '本人']);
+  assert.deepEqual(photos.map(p => p.identity), ['未知', '未知', '未知', '未知']);
   assert.equal(h.toasts.length, 0);
   assert.doesNotMatch(JSON.stringify(h.s.wechatTimeline.value), /独立视觉模型原始结论|独立画面核对资料/);
   await h.send('今天怎么样');
@@ -185,7 +265,7 @@ test('差异和不确定列表兼容字符串与逐图对象，带#的ID归一�
   const h = harness(); h.s.currentCharacter.value.imageReferences = [characterRef('a')];
   h.s.wechatTimeline.value = [{ id: 'new', channel: 'wechat', role: 'user', type: 'image', content: 'data:image/png;base64,new' }];
   const evidence = {
-    observations: [{ imageId: '#new', verdict: 'uncertain', details: '脸部被遮挡' }],
+    observations: [{ imageId: '#new', hasPerson: true, score: null, details: '脸部被遮挡' }],
     differences: ['角度不同', { imageId: '#new', details: '眼镜遮挡眼部' }],
     uncertainties: [{ imageId: '#new', details: '无法判断' }, '没有可用的完整脸部画面']
   };
@@ -200,7 +280,7 @@ test('差异和不确定列表兼容字符串与逐图对象，带#的ID归一�
   assert.equal(normalized.observations[0].imageId, 'new');
   assert.equal(normalized.differences[1].imageId, 'new');
   assert.equal(normalized.uncertainties[0].imageId, 'new');
-  assert.equal(h.s.wechatTimeline.value[0].media.visualEvidence.verdict, 'uncertain');
+  assert.equal(h.s.wechatTimeline.value[0].media.visualEvidence.score, null);
   assert.ok((await h.s.executeWechatReferenceTool(call, undefined, budget)).content.includes(raw), '缓存也保留原文');
 });
 
@@ -218,7 +298,7 @@ test('结构化差异仍拒绝未知照片、参考图、非法字段和超长�
     if (variant === 'blank') entry.details = '  ';
     if (variant === 'long') entry.details = '长'.repeat(241);
     h.s.requestTrackedChatCompletion = async () => ({ content: JSON.stringify({
-      observations: [{ imageId: 'new', verdict: 'same', details: '可见依据' }], differences: [], uncertainties: [],
+      observations: [{ imageId: 'new', score: 95, details: '可见依据' }], differences: [], uncertainties: [],
       [field]: variant === 'nested' ? [[entry]] : variant === 'count' ? Array(7).fill(entry) : [entry]
     }) });
     const budget = h.s.createWechatReferenceBudget();
@@ -235,7 +315,7 @@ test('视觉判断随照片保存，改换身份参考后不再当作当前依�
   h.s.wechatTimeline.value = [{ id: 'new', channel: 'wechat', role: 'user', type: 'image', content: 'data:image/png;base64,new' }];
   await h.s.executeWechatReferenceTool({ function: { arguments: '{"question":"比对"}' } });
   const photo = h.s.wechatTimeline.value[0];
-  assert.equal(photo.media.visualEvidence.verdict, 'uncertain');
+  assert.equal(photo.media.visualEvidence.score, null);
   assert.match(h.s.wechatImageRecordText(photo), /此前视觉判断/);
   assert.doesNotMatch(h.s.wechatImageRecordText(photo), /reference:a|base64/);
   h.s.currentCharacter.value.imageReferences = [characterRef('b')];
@@ -433,57 +513,90 @@ test('独立视觉模型先只观察本轮图片，普通画面不预读人物�
   assert.equal(h.requests.length, 1); assert.doesNotMatch(JSON.stringify(h.requests), /image_url|微信画面观察/);
 });
 
-test('核对结论按图返回 verdict，非法取值按核对失败处理，超时放宽到长核对', async () => {
-  for (const verdict of ['same', 'likely', 'uncertain', 'different', 'baseline', 'not_applicable', 'stranger', undefined]) {
+test('核对接受可选的布尔人物标记，标记异常时拒绝，保留240秒超时', async () => {
+  for (const hasPerson of [true, false, undefined, null, 'false', 1]) {
     const h = harness(); h.s.currentCharacter.value.imageReferences = [characterRef('a')];
     h.s.wechatTimeline.value = [{ id: 'new', channel: 'wechat', role: 'user', type: 'image', content: 'data:image/png;base64,user' }];
     h.s.requestTrackedChatCompletion = async options => {
       h.requests.push(options);
       const parsed = JSON.parse(visualCheckReply(options).content);
-      if (verdict !== undefined) parsed.observations.find(item => item.imageId === 'new').verdict = verdict;
+      if (hasPerson !== undefined) parsed.observations.find(item => item.imageId === 'new').hasPerson = hasPerson;
       return { content: JSON.stringify(parsed), finishReason: 'stop' };
     };
     const visual = await h.s.buildWechatVisualMessages([]);
     const budget = h.s.createWechatReferenceBudget();
     const checked = await h.s.checkWechatVisualContext(visual, undefined, budget, undefined, { mode: 'compare' });
     assert.equal(h.requests[0].timeoutMs, 240000);
-    if (verdict === undefined) assert.match(checked.at(-1).content, /独立画面核对资料/);
-    else if (['same', 'likely', 'uncertain', 'different', 'not_applicable'].includes(verdict)) assert.match(checked.at(-1).content, new RegExp(`"verdict":"${verdict}"`));
-    else assert.match(checked.at(-1).content, /本轮核对失败/);
     const prompt = h.s.buildWechatIdentityDecisionPrompt(budget);
-    if (['baseline', 'stranger', 'not_applicable'].includes(verdict)) assert.equal(prompt, '');
-    else {
-      const expected = { same: '本人', likely: '本人', uncertain: '未知', different: '非本人' }[verdict] || '未知';
-      assert.equal(JSON.parse(prompt.split('\n')[1]).photos[0].identity, expected);
-      assert.equal(h.s.wechatTimeline.value[0].media.visualEvidence.verdict, verdict || 'uncertain', '保留原始确定程度');
-      assert.ok(h.s.wechatImageRecordText(h.s.wechatTimeline.value[0]).includes('回复归属：' + expected));
+    if (hasPerson === true || hasPerson === undefined) {
+      assert.match(checked.at(-1).content, /"hasPerson":true,"score":null/);
+      assert.equal(JSON.parse(prompt.split('\n')[1]).photos[0].identity, '未知');
+      assert.match(h.s.wechatImageRecordText(h.s.wechatTimeline.value[0]), /未取得有效评分；回复归属：未知/);
+    } else if (hasPerson === false) {
+      assert.match(checked.at(-1).content, /"hasPerson":false,"score":null/);
+      assert.equal(prompt, '');
+    } else {
+      assert.match(checked.at(-1).content, /本轮核对失败/);
+      assert.equal(prompt, '');
     }
   }
 });
 
-test('likely混合批次逐图按本人承接，原发送序号不随工具选图顺序改变', async () => {
+test('混合批次按80分和90分分档，原发送序号不随工具选图顺序改变', async () => {
   const h = harness(); h.s.currentCharacter.value.imageReferences = ['a', 'b', 'c'].map(characterRef);
-  h.s.wechatTimeline.value = Array.from({ length: 4 }, (_, i) => ({ id: 'photo-' + i, channel: 'wechat', role: 'user', type: 'image', content: 'data:image/png;base64,photo-' + i }));
+  const scores = [90, 89.9, 80, 79.9, 0, 100];
+  h.s.wechatTimeline.value = scores.map((_, i) => ({ id: 'photo-' + i, channel: 'wechat', role: 'user', type: 'image', content: 'data:image/png;base64,photo-' + i }));
+  const messageIds = h.s.wechatTimeline.value.map(item => item.id).reverse();
   h.s.requestTrackedChatCompletion = async () => ({ content: JSON.stringify({
-    observations: [3, 1, 0, 2].map(i => ({ imageId: 'photo-' + i, verdict: i === 1 ? 'uncertain' : 'likely', details: '逐图可见依据' })),
-    differences: [], uncertainties: ['第二张不能确认']
+    observations: messageIds.map((imageId, i) => ({ imageId, score: scores[scores.length - 1 - i], details: '逐图可见依据' })),
+    differences: [], uncertainties: []
   }) });
   const budget = h.s.createWechatReferenceBudget();
-  await h.s.executeWechatReferenceTool({ function: { arguments: JSON.stringify({ messageIds: ['photo-3', 'photo-1', 'photo-0', 'photo-2'], question: '逐图比对' }) } }, undefined, budget);
+  await h.s.executeWechatReferenceTool({ function: { arguments: JSON.stringify({ messageIds, question: '逐图比对' }) } }, undefined, budget);
   const prompt = h.s.buildWechatIdentityDecisionPrompt(budget), photos = JSON.parse(prompt.split('\n')[1]).photos;
-  assert.deepEqual(photos.map(p => [p.photo, p.imageId, p.identity]), [[1, 'photo-0', '本人'], [2, 'photo-1', '未知'], [3, 'photo-2', '本人'], [4, 'photo-3', '本人']]);
+  assert.deepEqual(photos.map(p => [p.photo, p.imageId, p.score, p.identity]), [
+    [1, 'photo-0', 90, '本人'], [2, 'photo-1', 89.9, '相似（非本人）'], [3, 'photo-2', 80, '相似（非本人）'],
+    [4, 'photo-3', 79.9, '不相似（非本人）'], [5, 'photo-4', 0, '不相似（非本人）'], [6, 'photo-5', 100, '本人']
+  ]);
   assert.match(prompt, /只有整组每张都为本人才能说“都是我”/);
-  assert.match(prompt, /含本人照片就不能说“都不是我”/);
-  assert.deepEqual(h.s.wechatTimeline.value.map(item => item.media.visualEvidence.verdict), ['likely', 'uncertain', 'likely', 'likely']);
+  assert.match(prompt, /只有整组每张都明确为非本人才能说“都不是我”/);
+  assert.deepEqual(h.s.wechatTimeline.value.map(item => item.media.visualEvidence.score), scores);
   assert.equal(h.s.buildWechatIdentityDecisionPrompt(h.s.createWechatReferenceBudget()), '', '新轮不继承临时归属表');
   h.s.currentCharacter.value.imageReferences = [characterRef('replacement')];
   assert.doesNotMatch(h.s.wechatImageRecordText(h.s.wechatTimeline.value[0]), /回复归属/, '换参考后历史依据失效');
 });
 
-test('本人归属表进入工具续写与JSON修正，下一轮历史保留likely为本人且卸载临时表', async () => {
+test('无效评分只影响对应照片，旧档没有评分时不沿用本人归属', async () => {
+  const h = harness(); h.s.currentCharacter.value.imageReferences = [characterRef('a')];
+  const scores = [90, '95', 101, -1, null, undefined, { value: 95 }];
+  h.s.wechatTimeline.value = scores.map((_, i) => ({ id: 'photo-' + i, channel: 'wechat', role: 'user', type: 'image', content: referencePixel }));
+  h.s.requestTrackedChatCompletion = async () => ({ content: JSON.stringify({
+    observations: scores.map((score, i) => ({ imageId: 'photo-' + i, score, details: '逐图可见依据' })),
+    differences: [], uncertainties: []
+  }) });
+  const budget = h.s.createWechatReferenceBudget();
+  await h.s.executeWechatReferenceTool({ function: { arguments: '{"question":"逐图比对"}' } }, undefined, budget);
+  const photos = JSON.parse(h.s.buildWechatIdentityDecisionPrompt(budget).split('\n')[1]).photos;
+  assert.deepEqual(photos.map(p => [p.score, p.identity]), [[90, '本人'], ...scores.slice(1).map(() => [null, '未知'])]);
+  const firstPhoto = h.s.wechatTimeline.value[0];
+  assert.match(h.s.wechatImageRecordText(firstPhoto), /匹配评分：90\/100；回复归属：本人/);
+  const savedEvidence = firstPhoto.media.visualEvidence;
+  for (const verdict of ['same', 'likely', 'uncertain', 'different']) {
+    firstPhoto.media.visualEvidence = { ...savedEvidence, version: 1, verdict, score: undefined };
+    const record = h.s.wechatImageRecordText(firstPhoto);
+    assert.match(record, /未取得有效评分；回复归属：未知/);
+    assert.ok(!record.includes(verdict));
+  }
+  firstPhoto.media.visualEvidence = { ...savedEvidence, version: 1, verdict: 'different', score: 35 };
+  assert.match(h.s.wechatImageRecordText(firstPhoto), /匹配评分：35\/100；回复归属：不相似（非本人）/);
+  firstPhoto.media.visualEvidence = { ...savedEvidence, version: 1, verdict: 'likely', score: 90 };
+  assert.match(h.s.wechatImageRecordText(firstPhoto), /匹配评分：90\/100；回复归属：本人/);
+});
+
+test('评分归属表进入工具续写与JSON修正，下一轮历史保留评分并卸载临时表', async () => {
   const h = harness(async (_options, count) => count === 1
     ? { toolCalls: [{ id: 'reference', type: 'function', function: { name: 'tool_view_character_reference', arguments: '{"question":"比对照片"}' } }] }
-    : { content: count === 2 ? '第三张吧\n第二张我认不出来' : '{"messages":[{"type":"text","content":"第三张吧"},{"type":"text","content":"第二张我认不出来"}]}' });
+    : { content: count === 2 ? '第三张吧\n第二张和我很像，但不是我' : '{"messages":[{"type":"text","content":"第三张吧"},{"type":"text","content":"第二张和我很像，但不是我"}]}' });
   h.s.currentCharacter.value.imageReferences = ['a', 'b', 'c'].map(characterRef);
   h.s.getChatGeographyWorld = () => ({});
   h.s.buildCharacterPositionPrompt = () => '返回完整messages JSON';
@@ -492,7 +605,7 @@ test('本人归属表进入工具续写与JSON修正，下一轮历史保留like
   h.s.requestTrackedChatCompletion = async options => {
     if (options.requestLabel !== '微信独立画面核对') return tracked(options);
     h.requests.push(structuredClone({ ...options, signal: undefined }));
-    return { content: JSON.stringify({ observations: [0, 1, 2, 3].map(i => ({ imageId: 'photo-' + i, verdict: i === 1 ? 'uncertain' : 'likely', details: '逐图可见依据' })), differences: [], uncertainties: ['第二张不能确认'] }) };
+    return { content: JSON.stringify({ observations: [79, 89, 90, null].map((score, i) => ({ imageId: 'photo-' + i, hasPerson: true, score, details: '逐图可见依据' })), differences: [], uncertainties: ['第四张看不清'] }) };
   };
   await h.send('哪张好看？');
   assert.deepEqual(h.requests.map(r => r.requestLabel), ['微信回复', '微信独立画面核对', '微信工具续写', '微信回复修正']);
@@ -500,8 +613,11 @@ test('本人归属表进入工具续写与JSON修正，下一轮历史保留like
     const last = request.messages.at(-1);
     assert.equal(last.role, 'system');
     assert.match(last.content, /本轮照片回复归属/);
-    assert.match(last.content, /"photo":2,"imageId":"photo-1","verdict":"uncertain","identity":"未知"/);
-    assert.match(last.content, /"photo":3,"imageId":"photo-2","verdict":"likely","identity":"本人"/);
+    assert.match(last.content, /这张很像我，但不是我.*这张不像我/);
+    assert.match(last.content, /"photo":1,"imageId":"photo-0","score":79,"identity":"不相似（非本人）"/);
+    assert.match(last.content, /"photo":2,"imageId":"photo-1","score":89,"identity":"相似（非本人）"/);
+    assert.match(last.content, /"photo":3,"imageId":"photo-2","score":90,"identity":"本人"/);
+    assert.match(last.content, /"photo":4,"imageId":"photo-3","score":null,"identity":"未知"/);
     assert.equal(request.messages.flatMap(m => Array.isArray(m.content) ? m.content : []).filter(p => p.type === 'image_url').length, 4);
   }
   assert.match(h.requests[3].messages.at(-1).content, /只修正JSON结构.*保留原消息意图、审美选择与逐图归属/);
@@ -509,24 +625,30 @@ test('本人归属表进入工具续写与JSON修正，下一轮历史保留like
   assert.doesNotMatch(JSON.stringify(h.s.wechatTimeline.value), /本轮照片回复归属|identityDecisions/);
   await h.send('今天怎么样');
   const next = JSON.stringify(h.requests.at(-1).messages);
-  assert.match(next, /likely；回复归属：本人/);
+  assert.match(next, /匹配评分：90\/100；回复归属：本人/);
+  assert.match(next, /匹配评分：89\/100；回复归属：相似（非本人）/);
+  assert.match(next, /匹配评分：79\/100；回复归属：不相似（非本人）/);
   assert.doesNotMatch(next, /本轮照片回复归属|data:image/);
 });
 
-test('非人物图片不进入身份框架：全部 not_applicable 时只发画面规则', async () => {
+test('无人画面只发画面规则，忽略意外评分', async () => {
   const h = harness(); h.s.currentCharacter.value.imageReferences = [characterRef('a')];
   h.s.wechatTimeline.value = [{ id: 'new', channel: 'wechat', role: 'user', type: 'image', content: 'data:image/png;base64,scenery' }];
   h.s.requestTrackedChatCompletion = async options => {
     h.requests.push(options);
     const parsed = JSON.parse(visualCheckReply(options).content);
-    parsed.observations.forEach(item => { item.verdict = item.imageId === 'new' ? 'not_applicable' : 'baseline'; });
+    parsed.observations.forEach(item => { item.hasPerson = item.imageId !== 'new'; item.score = 100; });
     return { content: JSON.stringify(parsed), finishReason: 'stop' };
   };
   const visual = await h.s.buildWechatVisualMessages([]);
   const checked = await h.s.checkWechatVisualContext(visual, undefined, h.s.createWechatReferenceBudget(), undefined, { mode: 'compare' });
   const payload = checked.map(message => message.content).join('\n');
   assert.match(payload, /本轮画面资料/);
-  assert.doesNotMatch(payload, /长相基准|承认为本人/);
+  assert.doesNotMatch(payload, /长相基准|承认为本人|本轮照片回复归属|"score":100/);
+  const normalized = JSON.parse(checked.at(-1).content.split('\n')[1]);
+  assert.equal(normalized.observations.find(item => item.imageId === 'new').score, null);
+  assert.ok(!Object.hasOwn(normalized.observations.find(item => item.imageId === 'reference:a'), 'score'));
+  assert.match(h.s.wechatImageRecordText(h.s.wechatTimeline.value[0]), /回复归属：无人/);
 });
 
 test('同模型也先独立核对，整批四张新图均覆盖，结果缓存仅用于本轮且参考共享预算', async () => {

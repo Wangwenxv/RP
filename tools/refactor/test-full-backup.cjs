@@ -8,7 +8,8 @@ const B = context.window.RPHubBackup;
 const plain = value => JSON.parse(JSON.stringify(value));
 const seed = () => [
   ['characters', [{ uuid: 'a', name: '甲', wechatEnabled: true }, { uuid: 'b', name: '乙' }]],
-  ['settings', { apiUrl: 'https://mock.local', apiKey: 'private-api-token', apiProviderKeys: { custom: 'provider-secret' }, imageGenKey: 'image-secret', modelSlots: [{ config: { apiKey: 'slot-secret', model: 'test' } }] }],
+  ['settings', { apiUrl: 'https://mock.local', apiKey: 'private-api-token', apiProviderKeys: { custom: 'provider-secret' }, imageGenKey: 'image-secret', modelSlots: [{ config: { apiKey: 'slot-secret', model: 'test' } }],
+    wechatImageProfiles: { yeelo: { apiKey: 'image-profile-secret', model: 'gpt-image-2.6' } } }],
   ['chat_a', [{ role: 'user', content: '你好' }, { role: 'assistant', content: '你也好', imageUrl: 'https://mock.local/img?token=image-secret' }]],
   ['chat_a__branch__alt', [{ role: 'assistant', content: '另一个剧情' }]],
   ['branches_a', { activeBranchId: 'main', branches: [{ id: 'main' }, { id: 'alt' }] }],
@@ -33,6 +34,7 @@ test('多角色、多分支、记忆、提要、地图、图片/语音/文档原
   const restored = await B.inspect(file), data = new Map(restored.entries);
   assert.deepEqual(plain(data.get('characters')), entries[0][1]);
   assert.equal(data.get('settings').apiKey, 'private-api-token');
+  assert.equal(data.get('settings').wechatImageProfiles.yeelo.apiKey, 'image-profile-secret');
   assert.equal(data.get('chat_a__branch__alt')[0].content, '另一个剧情');
   assert.deepEqual([...new Uint8Array(await data.get('wechat_media_blob_img-1').arrayBuffer())], [0, 1, 2, 255]);
   assert.equal(data.get('wechat_media_blob_img-1').type, 'image/png');
@@ -49,9 +51,10 @@ test('默认移除配置密钥、槽位密钥、带密钥URL，原数据库和�
   const entries = seed(); entries.push(['story-custom-fields', { secret: '角色秘密', password: '剧情中的密码' }]);
   const file = await B.create(entries, { browser }), restored = await B.inspect(file), data = new Map(restored.entries);
   const text = await file.text();
-  for (const key of ['private-api-token', 'provider-secret', 'image-secret', 'slot-secret', 'voice-secret']) assert.ok(!text.includes(key));
+  for (const key of ['private-api-token', 'provider-secret', 'image-secret', 'slot-secret', 'voice-secret', 'image-profile-secret']) assert.ok(!text.includes(key));
   assert.equal(data.get('settings').apiKey, undefined);
   assert.equal(data.get('settings').modelSlots[0].config.model, 'test');
+  assert.equal(data.get('settings').wechatImageProfiles.yeelo.model, 'gpt-image-2.6');
   assert.equal(data.get('chat_a')[1].imageUrl, 'https://mock.local/img?token=');
   assert.equal(restored.browser.session.rphub_wechat_voice_key, undefined);
   assert.equal(entries[1][1].apiKey, 'private-api-token');

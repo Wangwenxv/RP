@@ -164,6 +164,10 @@
             }
         };
         __s.saveData = saveData;
+        watch(['wechatImageApi', 'wechatImagePreset', 'wechatImageProfiles'].map(key => () => __s.settings[key]), () => {
+            if (!__s._initComplete) return;
+            setStoredValue('settings', __s.settings).catch(error => console.error('Image settings save failed:', error));
+        }, { deep: true });
         const saveConversationMutationNow = async ({ saveTemplateRuntime = false } = {}) => {
             try {
                 const storyScopeId = getCurrentStoryBranchScopeId();
@@ -247,6 +251,7 @@
                 } else {
                     __s.normalizeApiProviderSettings();
                 }
+                __s.settings.wechatImagePreset = window.RPHubImageGeneration.selectedPreset(__s.settings);
                 if ((!savedSettings || Number(savedSettings.fontFamilyVersion || 0) < 4) && __s.settings.fontFamily === 'serif') {
                     __s.settings.fontFamily = 'modern';
                 }

@@ -72,6 +72,7 @@
                 avatar: avatarUrl || defaultAvatar,
                 personality: imported.personality,
                 creator_notes: imported.creator_notes,
+                ...(imported.characterMemory ? { characterMemory: imported.characterMemory } : {}),
                 geography: imported.geography,
                 imageIdentity: imported.imageIdentity,
                 imageReferences: imported.imageReferences,

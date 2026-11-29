@@ -176,7 +176,8 @@
         __s.wechatClock = wechatClock;
         const wechatClockLabel = computed(() => wxTime.format(wechatClock.value.time));
         __s.wechatClockLabel = wechatClockLabel;
-        __s.buildRpStoryClockPrompt = () => __s.currentCharacter.value?.wechatEnabled && wechatClock.value.established
+        __s.buildRpStoryClockPrompt = () => (__s.currentCharacter.value?.characterMemory
+            || (__s.currentCharacter.value?.wechatEnabled && wechatClock.value.established))
             ? `【当前剧情钟】${wechatClockLabel.value}。RP与微信共用此时刻，打开微信、请求耗时和原地聊天不推进剧情。若本轮确实推进时间，在正文首行写完整公历时标【YYYY年MM月DD日 HH时MM分】，与实际发生的剧情一致；不要无故跳时或倒退。` : '';
         const wechatSendTimeLabel = computed(() => wechatSendAt.value
             ? `${wxTime.format(wxTime.parse(wechatSendAt.value))} 发送` : '同一时间发送');
@@ -527,7 +528,7 @@
          */
         const recordRpMessages = async (force = false) => {
             const char = __s.currentCharacter.value;
-            if (!char || (!force && !char.wechatEnabled)) return;
+            if (!char || (!force && !char.wechatEnabled && !char.characterMemory)) return;
             const scope = wechatScopeId();
             const revision = __s.conversationRevision;
             await ensureWechatTimelineLoaded();
@@ -1245,7 +1246,7 @@
             }
             wechatInput.value = '';
             resetWechatSendTime();
-            wechatPendingImage.value = null;
+            removeWechatPendingImage();
             wechatStatusText.value = '';
             cancelWechatEdit();
             closeWechatMessageMenu();
@@ -1621,6 +1622,16 @@
         __s.clearWechatTimeline = clearWechatTimeline;
 
         // ---- 图片 ----
+        let pendingWechatImageSource = null;
+        const stageWechatImage = async file => {
+            const epoch = __s.wechatMediaEpoch;
+            const image = window.RPHubWeChatMedia ? await window.RPHubWeChatMedia.rasterize(file) : null;
+            const dataUrl = image ? await window.RPHubWeChatMedia.blobToDataURL(image.blob) : await compressImage(await fileToDataURL(file), 1024, 0.82);
+            if (epoch !== __s.wechatMediaEpoch) return;
+            pendingWechatImageSource = { file, dataUrl };
+            wechatPendingImage.value = dataUrl;
+        };
+
         const handleWechatImageSelection = async (event) => {
             const file = event?.target?.files?.[0];
             if (event?.target) event.target.value = '';
@@ -1630,10 +1641,7 @@
                 return;
             }
             try {
-                const epoch = __s.wechatMediaEpoch;
-                const image = window.RPHubWeChatMedia ? await window.RPHubWeChatMedia.rasterize(file) : null;
-                const dataUrl = image ? await window.RPHubWeChatMedia.blobToDataURL(image.blob) : await compressImage(await fileToDataURL(file), 1024, 0.82);
-                if (epoch === __s.wechatMediaEpoch) wechatPendingImage.value = dataUrl;
+                await stageWechatImage(file);
             } catch (error) {
                 __s.showToast(`图片处理失败：${error.message}`, 'error');
             }
@@ -1641,6 +1649,7 @@
         __s.handleWechatImageSelection = handleWechatImageSelection;
 
         const removeWechatPendingImage = () => {
+            pendingWechatImageSource = null;
             wechatPendingImage.value = null;
         };
         __s.removeWechatPendingImage = removeWechatPendingImage;
@@ -1663,10 +1672,7 @@
             if (!file) return; // 纯文字粘贴交给 textarea 原生行为
             event.preventDefault();
             try {
-                const epoch = __s.wechatMediaEpoch;
-                const image = window.RPHubWeChatMedia ? await window.RPHubWeChatMedia.rasterize(file) : null;
-                const dataUrl = image ? await window.RPHubWeChatMedia.blobToDataURL(image.blob) : await compressImage(await fileToDataURL(file), 1024, 0.82);
-                if (epoch === __s.wechatMediaEpoch) wechatPendingImage.value = dataUrl;
+                await stageWechatImage(file);
             } catch (error) {
                 __s.showToast(`图片处理失败：${error.message}`, 'error');
             }
@@ -1998,6 +2004,18 @@
         __s.importStickerStoreCategory = importStickerStoreCategory;
 
         // ---- 生成 ----
+        const characterMemoryTool = {
+            type: 'function',
+            function: {
+                name: 'tool_search_character_memory',
+                description: '按具体关键词查当前角色的手写日记。暗示、类比、旧照片或熟悉的人和事可能指向过去，当前上下文不足以确认、且这会影响回复时，先查再判断。用具体的人、地点、物件、衣着、动作、原话或日期组合查询。',
+                parameters: { type: 'object', properties: { query: { type: 'string', minLength: 2, maxLength: 180 } }, required: ['query'], additionalProperties: false }
+            }
+        };
+        const characterMemoryRule = '【回想自己的经历】理解本轮话语和附件在当下的用途。动物、梗图或单纯的画面类比可直接结合上下文理解。若对方可能借熟悉的人、照片、随口一句话或眼下的处境暗指过去，且手头证据不足，先用 tool_search_character_memory 按具体线索查，再决定是否记得。无需等对方说出“记得”或直接提出查询。人物照片先沿用已有归属或完成必要的身份核对。认出自己以后，若拍摄经历可能关系到话里的意思，先核对日记。比较当时和现在的起因、说过的话、动作和结果，判断相似之处。候选只代表可能相关。查无足够依据时，保留不确定或自然问一句。工具和结果只供内部回想。';
+        const rememberedReplyRule = '【接住对方话里的意思】如果对方借旧事或旧照片来比眼下，且你已认出他指的是哪次，最终发出的至少一条微信要接住他在比的那件事。可以接他的梗、说两次像在哪，或者反驳他比得不对。用一处与眼下有关的真实往事细节，让对方听得出你接的是他的话。说到日记里的地点、在场者和动作时，以“那次”“上回”的口吻说。眼下只用当前剧情支持的地点、在场者和动作；对方猜测你在哪里或在做什么时，先当作待回答的猜测。照片看起来怎样可以顺带说。只聊画面时按画面聊，候选对不上时保留不确定。台词用你平常的说话方式。';
+        const implicitRecallRule = '【含蓄提及往事】对方的试探、反问或玩笑可以指向那次经历。这句话里的猜测仍未确认。回复中每一项声称今天已发生的事，都要能在当前剧情中找到依据。若你掌握的细节只出现在日记里，就把它说成上次发生的事。眼下情况仍不清楚时，可以接住往事或问对方现在想做什么。';
+
         const requestWechatReply = async (signal, report) => {
             const model = __s.settings.model;
             const epoch = __s.wechatMediaEpoch;
@@ -2017,6 +2035,47 @@
                 { role: 'system', content: buildWechatSystemPrompt(mediaPrompt) },
                 ...buildWechatPresetMessages(), ...buildWechatModelMessages()
             ];
+            const characterMemory = __s.currentCharacter.value?.characterMemory;
+            const diary = characterMemory && window.RPHubCharacterMemory;
+            const storyTime = wechatClock.value.time;
+            const memoryPhotos = new Set();
+            const memoryQueries = new Set();
+            let hasDiaryEvidence = false;
+            let implicitRecall = false;
+            if (diary) {
+                const pending = __s.getWechatPendingPlayerMessages();
+                const playerText = pending.filter(item => item.type === 'text').map(item => String(item.content || ''));
+                const photos = [...(mediaContext?.freshImages || []), ...(__s.getWechatFollowupImages?.() || [])];
+                const prior = wechatTimeline.value.findLast(item => item.channel === 'wechat' && item.role === 'user' && item.type === 'text' && !pending.includes(item));
+                const [memoryContext, matchedPhotos] = await Promise.all([
+                    diary.contextForTurn(characterMemory, {
+                        query: pending.some(item => item.type !== 'text') ? playerText.join('\n') : playerText.at(-1) || '',
+                        previous: playerText.at(-2) || String(prior?.content || ''),
+                        storyTime
+                    }),
+                    diary.matchPhotos(characterMemory, photos, storyTime)
+                ]);
+                assertRequest();
+                messages.splice(1, 0, { role: 'system', content: [memoryContext.content, characterMemoryRule].filter(Boolean).join('\n') });
+                hasDiaryEvidence = memoryContext.hasRelevantEntries || matchedPhotos.length > 0;
+                implicitRecall = memoryContext.implicitRecall;
+                if (matchedPhotos.length) {
+                    matchedPhotos.forEach(photo => memoryPhotos.add(photo.imageId));
+                    messages.push({ role: 'system', content: '【本轮照片对应的角色日记】下列图片按原文件内容匹配到已记录的拍摄经历。用 imageId 对照本轮照片，按原话与当前情境自然承接。\n' + JSON.stringify(matchedPhotos) });
+                }
+            }
+            const searchCharacterMemory = async call => {
+                const args = JSON.parse(call.function.arguments);
+                if (!args || Array.isArray(args) || Object.keys(args).length !== 1 || typeof args.query !== 'string') throw new Error('日记检索需要一个 query 字符串');
+                const query = args.query.trim().replace(/\s+/g, ' ');
+                if (query.length < 2 || query.length > 180) throw new Error('日记检索需要 2 到 180 字的具体线索');
+                const key = query.toLowerCase();
+                if (memoryQueries.has(key)) return { status: 'duplicate', notice: '本轮已查过这些词，可用原结果或改用其他具体线索。' };
+                memoryQueries.add(key);
+                const result = await diary.lookup(characterMemory, query, storyTime);
+                if (result.entries.length) hasDiaryEvidence = true;
+                return { ...result, notice: '条目只是检索候选。结合当前分支和画面核对；查无可用记录只说明这次无法确认。' };
+            };
             const referenceBudget = __s.createWechatReferenceBudget?.();
             if (referenceBudget) {
                 referenceBudget.chatModel = model;
@@ -2032,7 +2091,7 @@
             const historyTools = __s.historyRetrievalTools?.() || [];
             const historyBudget = __s.createHistoryRetrievalBudget?.();
             if (historyBudget) historyBudget.unlimitedCalls = true;
-            let tools = [...(__s.wechatImageTools?.(mediaContext) || []), ...documentTools, ...(__s.geographyTools?.('wechat') || []), ...historyTools];
+            let tools = [...(__s.wechatImageTools?.(mediaContext) || []), ...documentTools, ...(__s.geographyTools?.('wechat') || []), ...historyTools, ...(diary ? [characterMemoryTool] : [])];
             let result;
             let sendingInfo = null;
             let replyCorrections = 0;
@@ -2046,7 +2105,9 @@
                 assertRequest();
                 report({ title: round ? '正在整理回复' : '正在等待模型回复',
                     detail: round ? '模型正在生成最终回复' : '模型正在处理本轮消息', completed: null, total: null, modelRequest: true });
-                result = await __s.requestTrackedChatCompletion({ model, messages, requestLabel: replyCorrections ? '微信回复修正' : round > 0 ? '微信工具续写' : '微信回复', ...(tools.length ? { tools, parallelTools: true } : {}), temperature: 0.95, stream: true, signal }, 'chat');
+                const replyMessages = hasDiaryEvidence && !replyCorrections
+                    ? [...messages, { role: 'system', content: implicitRecall ? rememberedReplyRule + '\n' + implicitRecallRule : rememberedReplyRule }] : messages;
+                result = await __s.requestTrackedChatCompletion({ model, messages: replyMessages, requestLabel: replyCorrections ? '微信回复修正' : round > 0 ? '微信工具续写' : '微信回复', ...(tools.length ? { tools, parallelTools: true } : {}), temperature: 0.95, stream: true, signal }, 'chat');
                 assertRequest();
                 if (['length', 'content_filter'].includes(result?.finishReason)) break;
                 if (!result?.toolCalls?.length) {
@@ -2085,6 +2146,14 @@
                 const attachments = [];
                 for (const call of result.toolCalls) {
                     let viewed;
+                    if (call.function.name === characterMemoryTool.function.name) {
+                        report({ title: '正在回想角色日记', detail: '核对本轮提到的经历', completed: null, total: null, toolCall: true });
+                        try { viewed = await searchCharacterMemory(call); }
+                        catch (error) { viewed = { status: 'error', notice: error.message }; }
+                        assertRequest();
+                        messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(viewed) });
+                        continue;
+                    }
                     const loading = call.function.name === 'tool_load_image_sending';
                     const reading = documentTools.some(tool => tool.function.name === call.function.name);
                     const recalling = historyTools.some(tool => tool.function.name === call.function.name);
@@ -2105,6 +2174,19 @@
                     if (viewed.attachment) attachments.push(viewed.attachment);
                 }
                 messages.push(...attachments);
+                if (diary) {
+                    const observations = [...(referenceBudget?.identityDecisions || [])].filter(([id, observation]) =>
+                        !memoryPhotos.has(id) && observation.identity === '本人' && observation.memoryCues?.trim());
+                    if (observations.length) {
+                        const candidates = await Promise.all(observations.map(async ([imageId, observation]) => ({
+                            imageId, query: observation.memoryCues, ...await diary.lookup(characterMemory, observation.memoryCues, storyTime)
+                        })));
+                        assertRequest();
+                        observations.forEach(([id]) => memoryPhotos.add(id));
+                        if (candidates.some(candidate => candidate.entries.length)) hasDiaryEvidence = true;
+                        messages.push({ role: 'system', content: '【按照片线索找到的日记候选】按 imageId 对照画面。只有细节和上下文确实吻合才当作同一次经历。没有匹配或需要更多依据时，可以换更具体的线索查日记。\n' + JSON.stringify(candidates) });
+                    }
+                }
                 const identityPrompt = __s.buildWechatIdentityDecisionPrompt?.(referenceBudget);
                 if (identityPrompt) messages.push({ role: 'system', content: identityPrompt });
             }
@@ -2244,13 +2326,13 @@
 
             let imageItem;
             if (image && __s.prepareWechatUploadedImage) {
-                try { imageItem = await __s.prepareWechatUploadedImage(image); }
+                try { imageItem = await __s.prepareWechatUploadedImage(image, pendingWechatImageSource?.dataUrl === image ? pendingWechatImageSource.file : undefined); }
                 catch (error) { if (error.name !== 'AbortError') __s.showToast(`图片保存失败：${error.message}`, 'warning'); return; }
             }
             if (!validateWechatSendTime()) return;
 
             wechatInput.value = '';
-            wechatPendingImage.value = null;
+            removeWechatPendingImage();
 
             if (text) pushWechatItem({ channel: 'wechat', role: 'user', type: 'text', content: text });
             if (image) pushWechatItem({ channel: 'wechat', role: 'user', ...(imageItem || { type: 'image', content: image }) });

@@ -1934,7 +1934,10 @@
                         <div class="settings-card__header"><div class="settings-card__title">生图服务（RP / 微信共用）</div></div>
                         <div class="p-5 space-y-4">
                             <p class="text-sm text-gray-500">RP 正文插图与微信按需发图共用此配置。本机 Qwen 无需 API Key，云服务按服务商规则计费。RP 自动插图需另行开启。</p>
-                            <div class="flex flex-wrap gap-2"><button type="button" class="wx-ghost" @click="applyImageServicePreset('local')">本机 Qwen 2.1 Turbo（试验）</button><button type="button" class="wx-ghost" @click="applyImageServicePreset('yeelo')">YeeMagine · gpt-image-2.6</button><button type="button" class="wx-ghost" @click="applyImageServicePreset('openai')">OpenAI Images</button><button type="button" class="wx-ghost" @click="applyImageServicePreset('sta1n')">STA1N NAI</button></div>
+                            <div class="flex flex-wrap gap-2" role="group" aria-label="生图服务预设">
+                                <button v-for="preset in imageServicePresets" :key="preset.id" type="button" class="wx-ghost image-service-preset"
+                                    :aria-pressed="imageServicePreset === preset.id" @click="applyImageServicePreset(preset.id)">{{ preset.label }}</button>
+                            </div>
                             <label class="wx-pick-item"><input type="checkbox" v-model="settings.wechatImageApi.enabled">启用生图服务（RP 自动插图、原微信与世界微信）</label>
                             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                                 <label class="min-w-0"><span class="settings-label">图片 API 地址</span><input class="settings-control" v-model="settings.wechatImageApi.baseUrl" placeholder="https://img.yeelo.fun/v1/images/generations"></label>
@@ -1949,7 +1952,15 @@
                                     <div v-if="!settings.wechatImageApi.localService && settings.wechatImageApi.protocol === 'openai-images'" class="min-w-0"><label class="settings-label">参考图接口</label><custom-select v-model="settings.wechatImageApi.referenceEndpoint" :options="imageReferenceEndpoints" button-class="settings-control"></custom-select></div>
                                     <div v-if="!settings.wechatImageApi.localService && settings.wechatImageApi.protocol === 'openai-images'" class="min-w-0"><label class="settings-label">图片返回格式</label><custom-select v-model="settings.wechatImageApi.responseFormat" :options="imageResponseFormats" button-class="settings-control"></custom-select></div>
                                 </template>
+                                <template v-if="showImageCenterLora">
+                                    <label class="min-w-0"><span class="settings-label">GH 一致性 LoRA（有参考图时）</span><input class="settings-control" v-model.number="settings.wechatImageApi.consistencyStrength" type="number" min="0" max="1" step="0.01" placeholder="0.70"></label>
+                                    <label class="min-w-0"><span class="settings-label">SQX 角色 LoRA（苏祈雪入镜时）</span><input class="settings-control" v-model.number="settings.wechatImageApi.characterStrength" type="number" min="0" max="1" step="0.01" placeholder="0.35"></label>
+                                </template>
                             </div>
+                            <template v-if="showImageCenterLora">
+                                <label class="wx-pick-item"><input type="checkbox" v-model="settings.wechatImageApi.autoSqxLora">基础模型下，苏祈雪本人入镜时自动使用 SQX 模型</label>
+                                <p class="text-sm text-gray-500">强度设为 0 可关闭对应 LoRA，留空沿用生图中心默认值。手动选择 SQX 模型时，也只用于苏祈雪本人入镜的画面。</p>
+                            </template>
                             <button class="wx-ghost" @click="loadWechatImageModels" :disabled="wechatImageModelsLoading || (!settings.wechatImageApi.localService && !settings.wechatImageApi.apiKey)">{{ wechatImageModelsLoading ? '读取中…' : '读取可用模型' }}</button>
                             <a v-if="localImageStudioUrl" class="wx-ghost" :href="localImageStudioUrl" target="_blank" rel="noopener noreferrer">打开本机生图调试台</a>
                             <p class="text-sm text-gray-500" role="status">{{ wechatImageModelStatus || '地址可填 /v1 或完整 /v1/images/generations。部分站点的模型列表只列聊天模型，生图模型可手动填写。' }}</p>
@@ -3532,6 +3543,7 @@
         document.write('<script src="assets/js/wechat-documents.js?v=' + new Date().getTime() + '"><\/script>');
         document.write('<script src="assets/js/wechat-voice.js?v=' + new Date().getTime() + '"><\/script>');
         document.write('<script src="assets/js/wechat-time.js?v=' + new Date().getTime() + '"><\/script>');
+        document.write('<script src="assets/js/character-memory.js?v=' + new Date().getTime() + '"><\/script>');
         document.write('<script src="assets/js/wechat-protocol.js?v=' + new Date().getTime() + '"><\/script>');
         document.write('<script src="assets/js/emoji-catalog.js?v=' + new Date().getTime() + '"><\/script>');
         document.write('<script src="assets/js/data-services.js?v=' + new Date().getTime() + '"><\/script>');

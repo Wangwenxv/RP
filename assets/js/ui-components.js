@@ -1300,18 +1300,44 @@
         },
         emits: ['close', 'save', 'avatar-upload', 'update:tab', 'update-field', 'manage-maps'],
         data: () => ({
+            memoryError: '',
+            readingMemory: false,
             tabs: [
                 { value: 'basic', label: '基础' },
                 { value: 'description', label: '描述' },
                 { value: 'personality', label: '人设' },
                 { value: 'first_mes', label: '开场白' },
+                { value: 'characterMemory', label: '角色记忆' },
                 { value: 'imageReferences', label: '参考图' },
                 { value: 'geography', label: '地理环境' }
             ]
         }),
+        watch: {
+            character() { this.memoryError = ''; this.readingMemory = false; },
+            show() { this.memoryError = ''; }
+        },
         methods: {
             updateField(field, value) {
                 this.$emit('update-field', { field, value });
+            },
+            async importMemory(event) {
+                const file = event.target.files[0];
+                event.target.value = '';
+                if (!file) return;
+                const draft = this.character;
+                const memory = window.RPHubCharacterMemory;
+                this.memoryError = '';
+                this.readingMemory = true;
+                try {
+                    if (file.size > memory.maxSize * 4) throw new Error('记忆文件太大');
+                    const value = memory.normalize({ name: file.name, markdown: await file.text() });
+                    if (!value || !memory.parse(value.markdown).length) throw new Error('请上传带日期段落的 UTF-8 Markdown，正文最多 16 万字符');
+                    if (this.show && this.character === draft) this.updateField('characterMemory', value);
+                } catch (error) {
+                    if (this.show && this.character === draft) this.memoryError = error.message;
+                } finally {
+                    if (this.character === draft) this.readingMemory = false;
+                }
             }
         },
         template: `
@@ -1375,6 +1401,17 @@
                                 @update="updateField('geography', $event)" @manage="$emit('manage-maps')"></geography-binding-editor>
                         </div>
                         <div v-if="tab === 'imageReferences'" class="animate-fade-in"><image-reference-editor :model-value="character.imageReferences || []" @update:model-value="updateField('imageReferences', $event)"></image-reference-editor></div>
+                        <div v-if="tab === 'characterMemory'" class="animate-fade-in space-y-3">
+                            <p class="text-sm text-gray-600">RP 和微信默认带上剧情当天之前七天的日记正文，提到旧事时补相关段落。每段用独立日期开头，例如 2025.03.09。</p>
+                            <div v-if="character.characterMemory" class="flex items-center justify-between gap-3 rounded-xl border border-gray-200 bg-white p-3 text-sm">
+                                <span class="break-all">{{ character.characterMemory.name || character.characterMemory.src || '已导入记忆' }}</span>
+                                <button type="button" class="wx-ghost shrink-0" :disabled="readingMemory" @click="updateField('characterMemory', null); memoryError = ''">移除</button>
+                            </div>
+                            <label class="wx-field"><span>{{ readingMemory ? '正在读取…' : character.characterMemory ? '替换记忆文件' : '导入记忆文件' }}</span>
+                                <input type="file" accept=".md,.markdown,text/markdown" :disabled="readingMemory" @change="importMemory">
+                            </label>
+                            <p v-if="memoryError" role="alert" class="text-sm text-red-600">{{ memoryError }}</p>
+                        </div>
                         <div v-if="tab === 'personality'" class="animate-fade-in h-full flex flex-col">
                             <div class="flex justify-between items-center mb-2"><label class="block text-sm font-bold text-gray-600">具体人设</label><span class="text-[10px] text-gray-400 font-mono bg-gray-100 px-1.5 py-0.5 rounded">{{ (character.personality || '').length }} 字</span></div>
                             <textarea :value="character.personality" @input="updateField('personality', $event.target.value)"
@@ -1389,7 +1426,7 @@
 
                     <div class="p-3 md:p-5 border-t border-gray-100 flex justify-end space-x-3 bg-gray-50/80 backdrop-blur-sm flex-shrink-0">
                         <button @click="$emit('close')" class="px-6 py-2.5 bg-white hover:bg-gray-100 text-gray-700 border border-gray-300 rounded-xl transition-all font-bold text-sm shadow-sm active:scale-95">取消</button>
-                        <button @click="$emit('save')" class="px-8 py-2.5 bg-primary-600 hover:bg-primary-700 text-white rounded-xl transition-all font-bold text-sm shadow-md hover:shadow-lg active:scale-95 flex items-center">
+                        <button @click="$emit('save')" :disabled="readingMemory" class="px-8 py-2.5 bg-primary-600 hover:bg-primary-700 text-white rounded-xl transition-all font-bold text-sm shadow-md hover:shadow-lg active:scale-95 flex items-center">
                             <svg class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path></svg>
                             保存角色
                         </button>

@@ -524,7 +524,18 @@
                 if (requestSignal.aborted) throw __s.createAbortReason();
 
                 // 必须在正则、角色合并和记忆处理之后追加，保留 tool_call_id 及服务端签名。
-                if (__s.currentCharacter.value.wechatEnabled) await __s.ensureWechatTimelineLoaded();
+                const character = __s.currentCharacter.value;
+                if (character.wechatEnabled || character.characterMemory) await __s.ensureWechatTimelineLoaded();
+                if (character.characterMemory) {
+                    const [latest, previous] = postprocessedChatHistory.filter(message => message.role === 'user').slice(-2).reverse();
+                    const memoryPrompt = await window.RPHubCharacterMemory.prompt(character.characterMemory, {
+                        query: String(latest?.content || ''), previous: String(previous?.content || ''), storyTime: __s.wechatClock.value.time
+                    });
+                    if (requestSignal.aborted || requestScope !== __s.getCurrentStoryBranchScopeId()
+                        || requestCharacterId !== __s.currentCharacter.value?.uuid || requestRevision !== __s.conversationRevision
+                        || __s.isConversationClearing?.value) throw __s.createAbortReason();
+                    if (memoryPrompt) messages.unshift({ role: 'system', content: memoryPrompt });
+                }
                 const storyClockPrompt = __s.buildRpStoryClockPrompt?.();
                 if (storyClockPrompt) messages.unshift({ role: 'system', content: storyClockPrompt });
                 if (__s.currentCharacter.value?.geography) {

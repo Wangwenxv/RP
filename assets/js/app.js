@@ -285,6 +285,8 @@ const app = createApp({
             wechatImageProtocols: __s.wechatImageProtocols, wechatImageSizes: __s.wechatImageSizes,
             applyImageServicePreset: __s.applyImageServicePreset, imageReferenceModes: __s.imageReferenceModes,
             imageResponseFormats: __s.imageResponseFormats, imageReferenceEndpoints: __s.imageReferenceEndpoints,
+            showImageCenterLora: __s.showImageCenterLora, localImageStudioUrl: __s.localImageStudioUrl,
+            imageServicePreset: __s.imageServicePreset, imageServicePresets: __s.imageServicePresets,
             ...__s.worldExports,
             worldUi: __s.worldUi,
             fullBackupBusy: __s.fullBackupBusy, fullBackupProgress: __s.fullBackupProgress, fullBackupError: __s.fullBackupError,
