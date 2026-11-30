@@ -149,30 +149,16 @@
         const countWechatMessages = () => (__s.wechatTimeline?.value || [])
             .filter(item => item.channel === 'wechat' && item.role !== 'system').length;
 
-        /**
-         * 删掉一条微信消息后修正提要的覆盖计数。
-         *
-         * coversWechatCount 是「压缩那一刻覆盖了前 N 条微信」的前缀计数，不是 id 列表。
-         * 删掉覆盖段内的一条，实际条数就比计数少：下一次压缩会把已经进过摘要的内容再算
-         * 一遍，保留窗口（最近 keepWechatCount 条）也会整体后移一位。这里按「被删消息
-         * 在非 system 微信序列里的下标」判断是否落在覆盖段内，落在就减一。
-         */
-        const adjustRecapWechatCoverageAfterDelete = async (indexInWechat) => {
-            const recap = storyRecap.value;
-            if (!recap) return false;
-            const covered = Math.max(0, Number(recap.coversWechatCount) || 0);
-            const index = Math.floor(Number(indexInWechat));
-            if (!covered || !Number.isFinite(index) || index < 0 || index >= covered) return false;
-            storyRecap.value = { ...recap, coversWechatCount: covered - 1 };
-            try {
-                await saveStoryRecapNow();
-            } catch (error) {
-                console.error('修正前情提要微信覆盖数失败:', error);
-                return false;
-            }
-            return true;
+        // 自由文本提要可能转述被编辑或删除的微信，修改覆盖范围内的消息时整份作废。
+        __s.invalidateStoryRecapAfterWechatChange = async (indexInWechat) => {
+            if (indexInWechat < 0) return;
+            const scope = recapScopeId();
+            __s.cancelStoryRecapWork();
+            if (loadedRecapScopeId !== scope) await ensureStoryRecapLoaded();
+            if (scope !== recapScopeId() || indexInWechat >= (storyRecap.value?.coversWechatCount || 0)) return;
+            __s.replaceStoryRecap(null, scope);
+            await saveStoryRecapNow(null, scope);
         };
-        __s.adjustRecapWechatCoverageAfterDelete = adjustRecapWechatCoverageAfterDelete;
 
         /**
          * 压缩覆盖范围：**全部** RP 轮次 + 全部微信消息。
@@ -211,11 +197,11 @@
          * 里 RP 镜像的 rpIndex 对齐，交错时才放得回原位。正文先走一遍 RP 侧清洗（去 CoT / UI 模板 /
          * 下一句提示 / 图片上下文），免得原始注入漏进提要。
          */
-        const collectRecapRpEntries = (coversThroughTurn) => {
+        const collectRecapRpEntries = (coversThroughTurn, fromTurn = 0) => {
             const entries = [];
             if (coversThroughTurn <= 0) return entries;
             const snapshot = __s.buildConversationTurnSnapshot(__s.chatHistory.value, { includeSystem: false });
-            (snapshot.turns || []).slice(0, coversThroughTurn).forEach((turnInfo) => {
+            (snapshot.turns || []).slice(fromTurn, coversThroughTurn).forEach((turnInfo) => {
                 (turnInfo.sourceIndexes || []).forEach((index) => {
                     const message = __s.chatHistory.value[index];
                     if (!message || !['user', 'assistant'].includes(message.role)) return;
@@ -246,8 +232,8 @@
          * 就丢了微信在剧情里的时间位置（表现为「压缩只记住了最后一轮」）。正文一律取自 chatHistory，
          * 时间线只负责排序。
          */
-        const buildRecapMaterial = (coversThroughTurn, coversWechatCount) => {
-            const rpEntries = collectRecapRpEntries(coversThroughTurn);
+        const buildRecapMaterial = (coversThroughTurn, coversWechatCount, { fromTurn = 0, fromWechat = 0 } = {}) => {
+            const rpEntries = collectRecapRpEntries(coversThroughTurn, fromTurn);
             const byIndex = new Map(rpEntries.map(entry => [entry.index, entry]));
             const lines = [];
             const emittedIndexes = new Set();
@@ -270,6 +256,7 @@
                 if (item.channel !== 'wechat' || item.role === 'system') continue;
                 if (wxSeen >= coversWechatCount) continue;
                 wxSeen += 1;
+                if (wxSeen <= fromWechat) continue;
                 lines.push(formatRecapWechatLine(item, characterName, clock));
             }
             // 时间线里没有镜像的 RP 正文（微信未启用 / 镜像缺失）按原文顺序补在末尾
@@ -380,42 +367,57 @@
         };
         __s.buildStoryRecapMessages = buildStoryRecapMessages;
 
-        /** 手动压缩：生成并落盘前情提要。 */
-        const runStoryRecap = async () => {
-            if (isRecapGenerating.value || __s.isConversationClearing?.value) return;
+        /** 手动重读全部原文，自动只合并上次提要和此后新增的内容。 */
+        const runStoryRecap = async ({ automatic = false, signal } = {}) => {
+            if (isRecapGenerating.value || signal?.aborted || __s.isConversationClearing?.value) return;
             const scope = recapScopeId();
             const epoch = recapWorkEpoch;
-            const isCurrent = () => scope === recapScopeId() && epoch === recapWorkEpoch && !__s.isConversationClearing?.value;
-            await ensureStoryRecapLoaded();
-            await ensureRecapKeepSettingsLoaded();
-            // 微信时间线只在打开微信面板时载入；在记忆页直接点压缩时它可能还是空的，
-            // 那样素材里就没有微信对话（用户看到的「压缩没带微信记忆」）。先确保载入。
-            if (__s.ensureWechatTimelineLoaded) await __s.ensureWechatTimelineLoaded();
-            if (!isCurrent()) return;
-            // 交错顺序靠时间线里的 RP 镜像，先和 chatHistory 对一次账（同进微信前的同步），
-            // 否则编辑/重新生成后镜像位置错位，微信段会插回错误的时间点。
-            if (__s.currentCharacter.value?.wechatEnabled && __s.reconcileRpTimeline) {
-                try {
-                    if (__s.reconcileRpTimeline()) {
-                        if (__s.resetRpRecordCursor) __s.resetRpRecordCursor();
-                        if (__s.scheduleWechatSave) __s.scheduleWechatSave();
-                    }
-                } catch (error) { console.error('压缩前同步 RP 时间线失败:', error); }
-            }
-            const coverage = computeRecapCoverage();
-            if (coverage.coversThroughTurn <= 0 && coverage.coversWechatCount <= 0) {
-                __s.showToast('没有可压缩的内容（先多聊几轮）', 'info');
-                return;
-            }
-            const material = buildRecapMaterial(coverage.coversThroughTurn, coverage.coversWechatCount);
-            if (!material.length) {
-                __s.showToast('可压缩范围内没有正文内容', 'info');
-                return;
-            }
-            isRecapGenerating.value = true;
+            const revision = __s.conversationRevision;
+            const isCurrent = () => scope === recapScopeId() && epoch === recapWorkEpoch
+                && revision === __s.conversationRevision && !__s.isConversationClearing?.value;
             const controller = new AbortController();
+            const abort = () => controller.abort();
+            signal?.addEventListener('abort', abort, { once: true });
             recapController = controller;
+            isRecapGenerating.value = true;
             try {
+                await ensureStoryRecapLoaded();
+                await ensureRecapKeepSettingsLoaded();
+                // 微信时间线只在打开微信面板时载入；在记忆页直接点压缩时它可能还是空的，
+                // 那样素材里就没有微信对话（用户看到的「压缩没带微信记忆」）。先确保载入。
+                if (__s.ensureWechatTimelineLoaded) await __s.ensureWechatTimelineLoaded();
+                if (!isCurrent() || controller.signal.aborted) return;
+                // 交错顺序靠时间线里的 RP 镜像，先和 chatHistory 对一次账（同进微信前的同步），
+                // 否则编辑/重新生成后镜像位置错位，微信段会插回错误的时间点。
+                if (__s.currentCharacter.value?.wechatEnabled && __s.reconcileRpTimeline) {
+                    try {
+                        if (__s.reconcileRpTimeline()) {
+                            if (__s.resetRpRecordCursor) __s.resetRpRecordCursor();
+                            if (__s.scheduleWechatSave) __s.scheduleWechatSave();
+                        }
+                    } catch (error) { console.error('压缩前同步 RP 时间线失败:', error); }
+                }
+                const coverage = computeRecapCoverage();
+                const previous = storyRecap.value;
+                if (automatic) {
+                    const canCompact = coverage.turns - recapKeepSettings.rpTurns
+                        > Math.max(0, (previous?.coversThroughTurn || 0) - (previous?.keepRPTurns || 0))
+                        || coverage.wechatTotal - recapKeepSettings.wechatCount
+                        > Math.max(0, (previous?.coversWechatCount || 0) - (previous?.keepWechatCount || 0));
+                    if (!coverage.hasNewContent || !canCompact) return;
+                }
+                if (coverage.coversThroughTurn <= 0 && coverage.coversWechatCount <= 0) {
+                    __s.showToast('没有可压缩的内容（先多聊几轮）', 'info');
+                    return;
+                }
+                const material = buildRecapMaterial(coverage.coversThroughTurn, coverage.coversWechatCount, automatic ? {
+                    fromTurn: previous?.coversThroughTurn || 0,
+                    fromWechat: previous?.coversWechatCount || 0
+                } : {});
+                if (!material.length) {
+                    __s.showToast('可压缩范围内没有正文内容', 'info');
+                    return;
+                }
                 const requestMessages = [{
                     role: 'system',
                     content: BUILTIN_PROMPTS.buildStoryRecapSystemPrompt({
@@ -423,11 +425,14 @@
                         characterName: __s.currentCharacter.value?.name
                     })
                 }];
-                const prevText = String(storyRecap.value?.text || '').trim();
+                const prevText = automatic ? String(previous?.text || '').trim() : '';
                 if (prevText) requestMessages.push({ role: 'user', content: `【已有前情提要】\n${prevText}` });
                 requestMessages.push({ role: 'user', content: material.join('\n') });
-                requestMessages.push({ role: 'user', content: '把以上内容压缩成一份完整的前情提要正文。' });
-                const text = await __s.requestClassicMemoryCompletion(requestMessages, controller.signal, 'RP/微信前情提要');
+                requestMessages.push({ role: 'user', content: automatic && prevText
+                    ? '把已有提要和新增记录合并成一份完整的前情提要。保留旧提要中仍然成立的事实，并按新增记录明确更正变化。'
+                    : '把以上内容压缩成一份完整的前情提要正文。' });
+                const text = await __s.requestClassicMemoryCompletion(requestMessages, controller.signal,
+                    automatic ? 'RP 自动上下文压缩' : 'RP/微信前情提要');
                 if (!isCurrent() || controller.signal.aborted) return;
                 const next = normalizeRecap({
                     text,
@@ -437,9 +442,8 @@
                     keepWechatCount: recapKeepSettings.wechatCount,
                     createdAt: Date.now()
                 });
+                if (!await saveStoryRecapNow(next, scope) || !isCurrent() || controller.signal.aborted) return;
                 storyRecap.value = next;
-                await saveStoryRecapNow(next, scope);
-                if (!isCurrent()) return;
                 const keepNote = next.keepRPTurns || next.keepWechatCount
                     ? `，保留最近 ${next.keepRPTurns} 轮 RP + ${next.keepWechatCount} 条微信原文`
                     : '';
@@ -449,6 +453,7 @@
                 console.error('生成前情提要失败:', error);
                 __s.showToast(`压缩失败：${error.message}`, 'error');
             } finally {
+                signal?.removeEventListener('abort', abort);
                 if (recapController === controller) {
                     recapController = null;
                     isRecapGenerating.value = false;
@@ -456,6 +461,23 @@
             }
         };
         __s.runStoryRecap = runStoryRecap;
+
+        const estimateTokens = (text) => {
+            const content = String(text || '');
+            const asciiLength = content.length - content.replace(/[\x00-\x7f]+/g, '').length;
+            return Math.ceil(asciiLength / 4) + content.length - asciiLength;
+        };
+        __s.maybeRunAutomaticStoryRecap = ({ inputTokens, messages, tools, signal }) => {
+            const limit = Number(__s.settings.autoRecapTokenLimit);
+            if (!Number.isSafeInteger(limit) || limit <= 0 || signal?.aborted
+                || !String(__s.memorySettings.classicModel || '').trim()) return;
+            const size = inputTokens ?? (messages.reduce((total, message) => {
+                const { content, ...metadata } = message;
+                const text = Array.isArray(content) ? content.map(part => part.type === 'text' ? part.text : '').join('') : content;
+                return total + 4 + estimateTokens(text) + estimateTokens(JSON.stringify(metadata));
+            }, 0) + estimateTokens(JSON.stringify(tools || [])));
+            if (size > limit) return runStoryRecap({ automatic: true, signal });
+        };
 
         const clearStoryRecap = () => {
             __s.confirmAction('确定要删除前情提要吗？被它覆盖的旧剧情会重新以原文进入上下文。', async () => {

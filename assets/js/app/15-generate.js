@@ -450,6 +450,7 @@
             let generationFailed = false;
             let wasCancelled = false;
             let toolResponse = null;
+            let recapRequest = null;
             const requestToolUis = new Map();
 
             if (continuingAssistantMessage && continuationToolCallId && Array.isArray(continuingAssistantMessage.toolCalls)) {
@@ -594,13 +595,14 @@
                     ...(reasoning_details ? { reasoning_details } : {}),
                     ...(extra_content ? { extra_content } : {})
                 }));
+                const tools = __s.buildActiveToolDefinitions(requestTools);
                 const responseResult = await __s.requestTrackedChatCompletion({
                     model: requestModel,
                     requestLabel: activeToolDepth > 0 ? 'RP 工具续写' : 'RP 主回复',
                     messages: apiMessages,
                     logResponse: true,
                     replyInTool: __s.isTruncationEnabled.value,
-                    tools: __s.buildActiveToolDefinitions(requestTools),
+                    tools,
                     parallelTools: true,
                     requireTool: activeToolDepth === 0 && __s.shouldRequireActiveToolCall(activeTools),
                     requiredToolName: !__s.pendingActiveWechatMessages.length ? __s.getExplicitWechatToolName?.(requestTools) : null,
@@ -686,6 +688,10 @@
 
                     __s.recentGenerationTimes.value.push({ id: assistantMessage.id, duration });
                     if (__s.recentGenerationTimes.value.length > 5) __s.recentGenerationTimes.value.shift();
+                    if (!toolResponse && responseResult.finishReason !== 'content_filter' && responseResult.content.trim()
+                        && Number(__s.settings.autoRecapTokenLimit) > 0) {
+                        recapRequest = { inputTokens: normalizeApiUsage(responseResult.usage).inputTokens, messages: apiMessages, tools, signal: requestSignal };
+                    }
                 }
             } catch (error) {
                 if (!sameScope()) return;
@@ -739,6 +745,11 @@
                 // 把本轮 RP 消息镜像进角色统一时间线（微信侧据此衔接；角色未开启微信时为空操作）。
                 await __s.recordRpMessages(false, rpImageReply?.captionedIndexes);
                 if (!sameScope()) return;
+                wasCancelled ||= requestSignal.aborted;
+                if (recapRequest && !wasCancelled && !generationFailed) {
+                    await __s.maybeRunAutomaticStoryRecap?.(recapRequest);
+                    if (!sameScope()) return;
+                }
                 __s.isThinking.value = false;
                 __s.isGenerating.value = false;
                 __s.isReceiving.value = false;
@@ -753,7 +764,6 @@
                     __s.waitTimer = null;
                 }
 
-                wasCancelled ||= requestSignal.aborted;
                 const activeToolContinued = !wasCancelled && !generationFailed && toolResponse
                     ? await __s.handleActiveToolCallFromAssistant(assistantMessage, toolResponse, requestToolUis, requestTools, activeToolDepth, rpImageTurn)
                     : false;

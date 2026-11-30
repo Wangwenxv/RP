@@ -202,7 +202,7 @@ test('开启逐轮记忆后，前情提要仍读完整正文而不是替换后�
   const material = requests[0].messages.find(message => message.content.includes('【RP玩家原输入'));
   assert.match(material.content, /编号 K731.*第三层抽屉/);
   assert.match(material.content, /没有答应留宿/); assert.doesNotMatch(material.content, /MEMORY_SHORT/);
-  assert.ok(requests[0].messages.some(message => message.content.includes('【已有前情提要】')));
+  assert.ok(requests[0].messages.every(message => !message.content.includes('OLD_RECAP')));
   assert.equal(requests[0].requestLabel, 'RP/微信前情提要');
 });
 
@@ -215,6 +215,37 @@ test('增强召回不重复注入当前上下文中已经存在的同一总结�
   assert.deepEqual(plain(input), before);
   assert.equal((JSON.stringify(result).match(/已有总结/g) || []).length, 1);
   assert.match(result[1].content, /其他候选/); assert.match(result[1].content, /高相关度.*事实证明/);
+});
+
+test('自动压缩按输入 Token 触发，旧提要只合并新增原文且同一覆盖范围不再发请求', async () => {
+  const h = harness(), { s, requests, stored } = h;
+  s.chatHistory.value = [
+    { role: 'user', content: '旧原文Ａ' }, { role: 'assistant', content: '旧回应Ａ' },
+    { role: 'user', content: '新增原文Ｂ' }, { role: 'assistant', content: '新增回应Ｂ' }
+  ];
+  s.buildConversationTurnSnapshot = () => ({ turns: [{ turn: 1, sourceIndexes: [0, 1] }, { turn: 2, sourceIndexes: [2, 3] }] });
+  s.wechatTimeline.value = [
+    { channel: 'wechat', role: 'user', type: 'text', content: '旧微信甲' },
+    { channel: 'wechat', role: 'assistant', type: 'text', content: '新微信乙' }
+  ];
+  await h.recap();
+  s.settings.autoRecapTokenLimit = 100;
+  await s.setRecapKeepSettings({ rpTurns: 1, wechatCount: 0 });
+  s.storyRecap.value = { text: '旧提要Ｃ', coversThroughTurn: 1, coversWechatCount: 1, keepRPTurns: 1, keepWechatCount: 0 };
+  const imageOnly = [{ role: 'user', content: [{ type: 'image_url', image_url: { url: 'data:image/png;base64,' + 'x'.repeat(10000) } }] }];
+  await s.maybeRunAutomaticStoryRecap({ messages: imageOnly });
+  await s.maybeRunAutomaticStoryRecap({ inputTokens: 100 });
+  assert.equal(requests.length, 0);
+  await s.maybeRunAutomaticStoryRecap({ inputTokens: 101 });
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].requestLabel, 'RP 自动上下文压缩');
+  const wire = JSON.stringify(requests[0].messages);
+  for (const content of ['旧提要Ｃ', '新增原文Ｂ', '新微信乙']) assert.ok(wire.includes(content));
+  assert.doesNotMatch(wire, /旧原文Ａ|旧微信甲/);
+  assert.equal(stored.get('story_recap/fixture').coversThroughTurn, 2);
+  await s.maybeRunAutomaticStoryRecap({ inputTokens: 10000 });
+  assert.equal(requests.length, 1);
+  assert.equal(s.chatHistory.value[0].content, '旧原文Ａ');
 });
 
 test('剧情规划不再要求推断玩家真实需求，变量更新同样要求行动来源', () => {

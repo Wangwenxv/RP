@@ -65,6 +65,7 @@
             customApiUrls: {},
             model: DEFAULT_API_CONFIG.qualityModel,
             contextSize: MAX_CONTEXT_SIZE,
+            autoRecapTokenLimit: 0,
             temperature: 1.0,
             reasoningEffort: '',
             stream: true,

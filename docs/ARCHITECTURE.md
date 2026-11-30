@@ -208,9 +208,10 @@ index.html 与 app.js 的调用清单各加一行），return 里暴露模板需
   `{ text, coversThroughTurn, coversWechatCount, keepRPTurns, keepWechatCount, createdAt }`。`text` 是人类
   可读的第三人称「前情提要」，概括到压缩那一刻为止的全部 RP + 微信内容。
 - **手动全量压缩**：入口在聊天输入框旁的**快捷面板**（`#chat-quick-panel`）里的「压缩上下文」按钮。
-  点击即把**当前全部** RP 轮次 + 全部微信消息（连同更早的旧提要）交给模型，生成新提要并覆盖旧的
-  ——覆盖点之前的内容全部塌成一条提要，之后只追加新内容。不自动触发，覆盖计数恒等于压缩那一刻的
-  全部计数（`coversThroughTurn`/`coversWechatCount`）。
+  点击即用当前保存的全部 RP 轮次和微信消息重建提要，覆盖计数记录压缩那一刻的全部计数
+  （`coversThroughTurn`/`coversWechatCount`）。
+- **自动压缩**：在同一面板填写输入 Token 阈值（默认 0，关闭）。RP 回复成功并超过阈值后，现有总结模型用已有提要和新增 RP/微信原文更新提要。模型上报的缓存命中 Token 计入阈值。详见 [模型请求调试与压缩](./history-retrieval-and-debug.md#1-使用入口)。
+- **微信改删**：作废覆盖被改删消息的旧提要，从现存时间线构造下一次请求。见 [微信消息编辑](./wechat-message-editing.md#4-改删已压缩的消息)。
 - **保留窗口（缓解摘要损耗）**：摘要是压缩产物，难免漏细节，用户接下一轮时会「割裂」。所以摘要在
   注入时**下面再贴回被覆盖范围内最新的若干条原文**（见 8.3）。保留条数由用户在前情提要按钮下方调，
   `keepRPTurns`（保留几轮 RP 原文，0–10）/`keepWechatCount`（保留几条微信原文，0–30），存进 recap 对象

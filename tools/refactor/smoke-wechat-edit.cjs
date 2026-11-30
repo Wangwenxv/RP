@@ -1,6 +1,6 @@
 // 微信单条消息编辑/删除 E2E 冒烟（无头 Edge）
 // 覆盖：操作菜单定位、文字编辑与取消、空内容守卫、空回标记作废、删除确认与落库、
-//       生成中禁用、下一轮请求体、前情提要覆盖计数左移、RP 编辑后回灌摘要即时对账。
+//       生成中禁用、下一轮请求体、前情提要作废与重答、RP 编辑后回灌摘要即时对账。
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -38,6 +38,7 @@ const check = (name, ok, extra = '') => { results.push({ name, ok, extra }); con
   page.on('pageerror', err => errors.push('[pageerror] ' + err.message));
 
   await page.addInitScript(() => {
+    localStorage.setItem('roleplay_hub_update_id', '99999');
     // CDN 不通时的兜底：足够让 runtime-services 的 renderer 构造成功
     if (!window.marked) {
       const Renderer = function () { };
@@ -364,26 +365,43 @@ const check = (name, ok, extra = '') => { results.push({ name, ok, extra }); con
   check('回灌摘要含微信侧改后的句子', rpFlat.includes('改过的第一句 v2'), digest === true ? '' : 'no-run');
   check('回灌摘要不含被删掉的句子', !rpFlat.includes('回复一'));
 
-  console.log('\n== 前情提要覆盖计数随删除左移 ==');
+  console.log('\n== 删除两条已压缩的回复后重答 ==');
+  const beforeRetry = captured.length;
   const recap = await page.evaluate(async () => {
     const root = window.__APP_PROXY__;
-    root.storyRecap = { text: '此前的提要', coversThroughTurn: 0, coversWechatCount: 2, keepRPTurns: 3, keepWechatCount: 6, createdAt: Date.now() };
-    const plainWx = () => root.wechatTimeline.filter(i => i.channel === 'wechat' && i.role !== 'system');
-    // 覆盖段内（第 0 条）删除 → 计数减一
-    const first = plainWx()[0].id;
-    root.deleteWechatMessage(first);
-    root.handleConfirm();
-    await new Promise(r => setTimeout(r, 250));
-    const afterCovered = root.storyRecap.coversWechatCount;
-    // 覆盖段外（现在第 1 条）删除 → 计数不动
-    const outside = plainWx()[1].id;
-    root.deleteWechatMessage(outside);
-    root.handleConfirm();
-    await new Promise(r => setTimeout(r, 250));
-    return { afterCovered, afterOutside: root.storyRecap.coversWechatCount };
+    const remove = async id => {
+      root.deleteWechatMessage(id);
+      root.handleConfirm();
+      for (let attempt = 0; attempt < 80; attempt++) {
+        if (!root.wechatTimeline.some(item => item.id === id)) return;
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+      throw new Error(`微信消息未删除：${id}`);
+    };
+    for (const [id, role, content] of [
+      ['rerun-u1', 'user', '重答探针喂喂喂'],
+      ['rerun-u2', 'user', '重答探针怎么不理我'],
+      ['rerun-a1', 'assistant', '旧气泡探针没有不理你'],
+      ['rerun-a2', 'assistant', '旧气泡探针怎么啦']
+    ]) root.wechatTimeline.push({ id, channel: 'wechat', type: 'text', role, content, ts: Date.now() });
+    const count = root.wechatTimeline.filter(item => item.channel === 'wechat' && item.role !== 'system').length;
+    root.storyRecap = { text: '旧前情提要探针已经回答', coversThroughTurn: 0, coversWechatCount: count, keepRPTurns: 0, keepWechatCount: 0 };
+    root.wechatTimeline.push({ id: 'rerun-outside', channel: 'wechat', type: 'text', role: 'assistant', content: '覆盖之外', ts: Date.now() });
+    await remove('rerun-outside');
+    const outsideKeepsRecap = !!root.storyRecap;
+    await remove('rerun-a1');
+    await remove('rerun-a2');
+    const hasRecap = !!root.storyRecap;
+    const unanswered = root.wechatUnansweredCount;
+    await root.requestWechatReplyNow();
+    return { outsideKeepsRecap, hasRecap, unanswered };
   });
-  check('覆盖段内删除 → 计数减一', recap.afterCovered === 1, 'after=' + recap.afterCovered);
-  check('覆盖段外删除 → 计数不动', recap.afterOutside === 1, 'after=' + recap.afterOutside);
+  check('删覆盖外气泡保留提要', recap.outsideKeepsRecap);
+  check('删覆盖内两条助手回复使提要作废，玩家两句重新待回复', !recap.hasRecap && recap.unanswered === 2, JSON.stringify(recap));
+  const retried = captured.slice(beforeRetry).find(request => request.contents.some(content => content.includes('重答探针怎么不理我')));
+  check('下一次实际请求带回两条玩家消息，并移除旧助手气泡及提要',
+    !!retried && retried.contents.some(content => content.includes('重答探针喂喂喂')) &&
+      retried.contents.every(content => !/旧气泡探针|旧前情提要探针/.test(content)));
 
   console.log('\n== 清空记录同时复位编辑/菜单 ==');
   const clear = await page.evaluate(async () => {

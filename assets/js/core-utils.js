@@ -112,6 +112,7 @@ const normalizeApiUsage = (usage) => {
         promptDetails.cache_read_tokens,
         source.cache_read_input_tokens,
         source.cache_read_tokens,
+        source.prompt_cache_hit_tokens,
         source.cachedContentTokenCount,
         source.cached_content_token_count
     );

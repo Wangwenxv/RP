@@ -187,7 +187,7 @@ test('12次文档工具后仍能继续回复，不再受四次或八轮限制', 
 });
 test('移除文件消息回收资源并调整摘要边界；清空仅回收当前分支', async () => {
   const h = harness(), msg = await h.upload('正文'), adjusted = [];
-  h.s.adjustRecapWechatCoverageAfterDelete = async at => adjusted.push(at);
+  h.s.invalidateStoryRecapAfterWechatChange = async at => adjusted.push(at);
   await h.s.removeWechatDocument(msg);
   assert.equal(h.s.wechatTimeline.value.length, 0); assert.equal(await h.lib.get(msg.document.id), null); assert.deepEqual(adjusted, [0]);
   await h.upload('当前分支'); await h.lib.save(file('另一分支'), { ownerId: 'char-a', scopeId: 'branch-b' });

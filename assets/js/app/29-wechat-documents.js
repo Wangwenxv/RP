@@ -341,7 +341,7 @@
                     const wx = __s.wechatTimeline.value.filter(entry => entry.channel === 'wechat' && entry.role !== 'system');
                     const at = wx.findIndex(entry => entry.id === item.id);
                     __s.wechatTimeline.value = __s.wechatTimeline.value.filter(entry => entry.id !== item.id);
-                    if (at >= 0) await __s.adjustRecapWechatCoverageAfterDelete?.(at);
+                    if (at >= 0) await __s.invalidateStoryRecapAfterWechatChange?.(at);
                     await __s.saveWechatTimelineNow(); check();
                     await library.remove(doc.id); check();
                     __s.closeWechatDocumentPreview();

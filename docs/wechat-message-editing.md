@@ -52,20 +52,18 @@ wechat_timeline 里的那一条
 
 删除不改其他消息的字段：删掉助手回复后，它前面的用户消息自然重新计入未回复条数（该计数本来就按「最后一条助手消息」重算）。
 
-## 4. 前情提要的覆盖计数
+## 4. 改删已压缩的消息
 
 `storyRecap.coversWechatCount` 是「压缩那一刻覆盖了前 N 条微信」的**前缀计数**，不是 id 列表。删掉覆盖段内的一条，实际条数就比计数少，后果是下一次压缩会把已经进过摘要的内容再算一遍、保留窗口（最近 `keepWechatCount` 条原文）整体后移一位。
 
-处理：`26-recap.js` 新增 `adjustRecapWechatCoverageAfterDelete(indexInWechat)`。删除时按「被删消息在非 system 微信序列里的下标」判断，落在覆盖段内就减一（并落盘），段外不动。
-
-**编辑不改写摘要**：摘要里可能提到原句，但重写摘要需要整轮重新压缩，成本与副作用都太大；RP 侧编辑消息同样不会重写 `storyRecap`，这里保持一致。真要修正，走「压缩上下文」重新压一次。
+2026-11-30 修复。原来删除只调覆盖计数，已生成的提要正文仍可能转述被删回复。现在编辑或删除覆盖范围内的微信消息时，`invalidateStoryRecapAfterWechatChange(indexInWechat)` 作废当前分支的提要。未覆盖的变更保留已完成的提要，同时取消可能正在读旧素材的压缩请求。下一次回复重新用时间线中的现有记录构建上下文。旧版本已经残留在提要里的内容，可在 RP 快捷面板点「压缩上下文」按现有原文重建。
 
 ## 5. 代码位置
 
 | 文件 | 改动 |
 | --- | --- |
 | `assets/js/app/25-wechat.js` | 状态 `wechatEditingId` / `wechatEditDraft` / `wechatMenu`；新增「单条消息：编辑 / 复制 / 删除」整段：`findWechatMessage`、`canEditWechatMessage`、`wechatMenuTarget`、`wechatMenuStyle`、`openWechatMessageMenu`、`closeWechatMessageMenu`、`autoResizeWechatEdit`、`startWechatEdit`、`cancelWechatEdit`、`saveWechatEdit`、`copyWechatMessageText`、`deleteWechatMessage`；`openWechat` / `closeWechat` / `clearWechatTimeline` 复位编辑态与菜单 |
-| `assets/js/app/26-recap.js` | `adjustRecapWechatCoverageAfterDelete` |
+| `assets/js/app/26-recap.js` | `invalidateStoryRecapAfterWechatChange`，微信改删后作废覆盖该消息的提要 |
 | `index.html` | `.wx-row` 增加 `is-editing` 态、气泡内编辑块、第 3 个 flex 子项 `.wx-tools`、固定定位的 `.wx-msg-menu` + 遮罩；`main.wx-chat` 的点击/滚动顺手关菜单 |
 | `assets/css/wechat.css` | `.wx-tools` / `.wx-tool-btn` / `.wx-msg-menu*` / `.wx-edit*` 及移动端适配（层级：遮罩 56、菜单 57，压在 `.wx-root` 55 之上、抽屉 58 之下） |
 | `assets/js/app.js` | 把上述状态与函数加进 `return`，供模板使用 |
@@ -76,7 +74,6 @@ wechat_timeline 里的那一条
 
 - **不回收图片资源**。删除图片气泡只移除消息，`wechat_media_index` 与 Blob 保留——那张图可能还在相册、可能被别的角色引用。只顺手 `loadVisibleWechatImages()` 释放 object URL。
 - **不自动补一条回复**。编辑用户消息后只是让它重新进入待回复，请求仍由用户点「让对方回复」或直接发新消息触发。
-- **不改写摘要、不重抽长期记忆**。见 §4。
 - **不同步 RP 镜像**。RP 侧消息的镜像对账仍只在 `openWechat`、压缩上下文、以及重复生成后的 `recordRpMessages` 处发生；不在 RP 请求组装里做对账——那时本轮用户消息已经进了 `chatHistory`，对账会把它镜像成新锚点，微信段的插入位置会从「本轮用户消息之前」挪到之后，破坏既有的交错顺序（实测会让 `smoke-wechat.cjs` 的三条交错断言失败）。
 - **不做长按菜单**。触屏没有 hover，用常显的低透明度「···」比长按更容易被发现，也不会和图片点击放大、头像换图抢手势。
 
@@ -95,9 +92,10 @@ git diff --check
 
 本轮同时回归：微信主链路（152 项）、表情包 21 项、图片链路、Node 单测 60 项，全部通过；三套浏览器测试无 JavaScript 错误。模型与其他外部服务仍由 fixture 控制，测试证明的是上下文组装与落库行为，不证明真实模型的偏好。
 
+2026-11-30 用隔离 Chromium 验证 47 项全部通过。删掉两条已被提要覆盖的连续助手回复后，两条玩家消息都恢复为待回复。拦截的下一次请求只携带仍在时间线的记录，已删气泡和旧提要均未出现。删除覆盖范围外的气泡时，当前提要仍有效。
+
 ## 8. 后续可选
 
 - 删除撤销：`showToast` 目前没有 action 槽，做撤销要么扩 toast 组件，要么单独做一个 3 秒可恢复的待删队列。
 - 多选删除 / 按区间删除（批量整理很长的历史时有用）；`clearWechatTimeline` 之外再补一个「删除到此处」也合理。
 - 编辑历史：`editedAt` 只记录最后一次时间，若要「查看原句」需要额外存 `previousContents` 数组，注意别把它带进上下文。
-- 摘要与原文的一致性：若摘要里出现已被改写/删除的句子，目前只能重新压缩解决；需要更强的保证时应改成 id 锚点式覆盖，而不是前缀计数。

@@ -1394,7 +1394,7 @@
         // 以及 RP 回灌摘要。它们都从 wechat_timeline 现算，所以这里只改时间线里的那一条：
         // - 编辑：只开放文字消息（图片/表情没有可改的文本）。改完清掉该条的「空回」标记，
         //   让这条重新算进未回复条数，用户可以主动要求对方回应。
-        // - 删除：整条移出时间线；前情提要的覆盖范围是前缀条数，删到覆盖段内要同步减一。
+        // - 删除：整条移出时间线；改删落在提要覆盖范围内会使提要作废。
         // - 生成中不允许改动：这一轮的请求体、播放队列和落库都以当时的时间线为准。
         const findWechatMessage = (messageId) => wechatTimeline.value.find(
             (item) => item.channel === 'wechat' && item.id === String(messageId || '')
@@ -1473,7 +1473,11 @@
         };
         __s.startWechatEdit = startWechatEdit;
 
+        const wechatMessageIndex = id => wechatTimeline.value
+            .filter(entry => entry.channel === 'wechat' && entry.role !== 'system').findIndex(entry => entry.id === id);
+
         const saveWechatEdit = async (messageId) => {
+            if (isWechatGenerating.value) return;
             const id = String(messageId || wechatEditingId.value || '');
             if (!id) return;
             const item = findWechatMessage(id);
@@ -1488,6 +1492,7 @@
                 __s.showToast('消息未改动', 'success');
                 return;
             }
+            const scope = wechatScopeId();
             item.content = nextContent;
             item.editedAt = Date.now();
             // 改过的用户消息不再是「原来那句话」：作废当时的空回结论，让它重新算作待回复。
@@ -1497,7 +1502,9 @@
             }
             cancelWechatEdit();
             try {
-                await saveWechatTimelineNow();
+                await __s.invalidateStoryRecapAfterWechatChange?.(wechatMessageIndex(id));
+                if (scope !== wechatScopeId()) return;
+                await saveWechatTimelineNow(scope);
             } catch (error) {
                 console.error('保存微信消息修改失败:', error);
                 __s.showToast('修改保存失败，请稍后重试', 'error');
@@ -1620,18 +1627,18 @@
                 ? '确定删除这张图片消息吗？聊天记录和后续上下文里都不会再有它（相册里的原图保留）。'
                 : '确定删除这条消息吗？聊天记录和后续上下文里都不会再有它。';
             if (item.type === 'document' && __s.removeWechatDocument) return __s.removeWechatDocument(item);
+            const scope = wechatScopeId();
             __s.confirmAction(prompt, async () => {
-                const wechatItems = wechatTimeline.value.filter(
-                    (entry) => entry.channel === 'wechat' && entry.role !== 'system'
-                );
-                const indexInWechat = wechatItems.findIndex((entry) => entry.id === id);
+                const indexInWechat = wechatMessageIndex(id);
+                if (isWechatGenerating.value || scope !== wechatScopeId() || indexInWechat < 0) return;
                 wechatTimeline.value = wechatTimeline.value.filter(
                     (entry) => !(entry.channel === 'wechat' && entry.id === id)
                 );
                 if (wechatEditingId.value === id) cancelWechatEdit();
                 try {
-                    if (indexInWechat >= 0) await __s.adjustRecapWechatCoverageAfterDelete?.(indexInWechat);
-                    await saveWechatTimelineNow();
+                    await __s.invalidateStoryRecapAfterWechatChange?.(indexInWechat);
+                    if (scope !== wechatScopeId()) return;
+                    await saveWechatTimelineNow(scope);
                 } catch (error) {
                     console.error('删除微信消息失败:', error);
                     __s.showToast('删除保存失败，请稍后重试', 'error');
