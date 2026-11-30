@@ -119,10 +119,23 @@
             if (!match || +match[1] > 23 || +match[2] > 59) return unknown('invalid_time');
             const departure = +match[1] * 60 + +match[2];
             result.arrival = minutes.map(m => { const n = departure + m; return { dayOffset: Math.floor(n / 1440), time: `${String(Math.floor(n / 60) % 24).padStart(2, '0')}:${String(n % 60).padStart(2, '0')}` }; });
-            const close = b.place.access?.close;
-            if (close && close !== '24:00') {
+            const access = b.place.access || {};
+            const close = access.close;
+            // close 是真实时限（24:00 也照常判断）；填了 open 就表示「close 到次日 open」的封闭时段，其余时间可进入。
+            if (close) {
                 const deadline = close.split(':').map(Number).reduce((h, m) => h * 60 + m);
-                if (departure + minutes[1] >= deadline) result.warnings.push(`最晚估计到达已触及或超过${b.place.name} ${close}的限制；需核对开放/门禁，不能保证可进入`);
+                const openMatch = /^(\d{2}):(\d{2})$/.exec(access.open || '');
+                const open = openMatch ? +openMatch[1] * 60 + +openMatch[2] : null;
+                const arrival = departure + minutes[1];
+                const closed = open === null
+                    ? arrival >= deadline
+                    : (x => deadline % 1440 < open ? x >= deadline % 1440 && x < open : x >= deadline % 1440 || x < open)(arrival % 1440);
+                if (closed) {
+                    const from = deadline % 1440 === 0 ? '00:00' : close;
+                    result.warnings.push(open === null
+                        ? `最晚估计到达已触及或超过${b.place.name} ${close}的限制；需核对开放/门禁，不能保证可进入`
+                        : `最晚估计到达已落在${b.place.name} ${from}—${access.open} 的门禁/闭馆时段；需核对，不能保证可进入`);
+                }
             }
         }
         if (mode === 'bike') result.warnings.push('共享单车可用性未知；道路骑行权限按试点假设，需校准');

@@ -106,6 +106,7 @@
                 if (msg.originalCot) {
                     finalContent = msg.originalCot + '\n\n' + finalContent;
                 }
+                if (msg.role === 'user') __s.rebaseRpMessageImagePositions(msg, finalContent);
                 msg.content = finalContent;
                 delete msg.styleFilterHits;
                 __s.openStyleFilterMessageKey.value = '';

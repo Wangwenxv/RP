@@ -145,7 +145,7 @@ const hasViewer = body => body.tools?.some(tool => tool.function.name === 'tool_
 
         stage = 'mixed';
         await input.setInputFiles(files[0]);
-        await page.waitForFunction(() => window.rpImageTest.pendingChatImages.value.length === 1);
+        await page.waitForFunction(() => window.rpImageTest.pendingChatImages.value.length === 1 && !window.rpImageTest.isPreparingChatImages.value);
         const beforeMixed = requests.length;
         await send('再看一张。');
         const [mixedInitial, mixedContinued] = requests.slice(beforeMixed);
@@ -158,13 +158,69 @@ const hasViewer = body => body.tools?.some(tool => tool.function.name === 'tool_
 
         stage = 'malformed';
         await input.setInputFiles(files[0]);
-        await page.waitForFunction(() => window.rpImageTest.pendingChatImages.value.length === 1);
+        await page.waitForFunction(() => window.rpImageTest.pendingChatImages.value.length === 1 && !window.rpImageTest.isPreparingChatImages.value);
         await send('再补一张。');
         const undescribedId = freshIds(requests.at(-1))[0];
         stage = 'plain';
         await send('切回剧情。');
         assert.match(textPayload(requests.at(-1)), new RegExp(`#${undescribedId}｜画面尚无描述`));
         assert.doesNotMatch(textPayload(requests.at(-1)), /无效格式/);
+        const composer = page.getByRole('textbox', { name: '输入消息', exact: true });
+        await composer.focus();
+        await page.keyboard.insertText('  **前段');
+        const paste = dataUrl => composer.evaluate(async (editor, dataUrl) => {
+            const data = new DataTransfer();
+            const blob = await (await fetch(dataUrl)).blob();
+            data.items.add(new File([blob], '剪贴板图片.png', { type: blob.type }));
+            editor.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+        }, dataUrl);
+        await paste(oldDataUrl);
+        await page.keyboard.insertText('中段**');
+        await page.keyboard.press('Shift+Enter');
+        const [chooser] = await Promise.all([
+            page.waitForEvent('filechooser'), page.getByTitle(/^插入图片，也可以粘贴/).click()
+        ]);
+        await chooser.setFiles(files[1]);
+        await page.keyboard.insertText('后段');
+        await page.waitForFunction(() => !window.rpImageTest.isPreparingChatImages.value);
+        assert.deepEqual(await composer.locator('.rp-image-tag-open').allTextContents(), ['剪贴板图片.png', 'cat.jpg']);
+        const firstTag = composer.locator('.rp-image-tag-open').first();
+        await firstTag.hover();
+        await page.waitForFunction(() => document.querySelector('.rp-image-peek')?.naturalWidth > 0);
+        await firstTag.click();
+        const dialog = page.getByRole('dialog', { name: '图片预览' });
+        await dialog.locator('img').waitFor();
+        await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+        await dialog.getByRole('button', { name: '复制图片' }).click();
+        await dialog.getByText('图片已复制', { exact: true }).waitFor();
+        await page.waitForFunction(async () => (await navigator.clipboard.read()).some(item => item.types.includes('image/png')));
+        await page.keyboard.press('Escape');
+        await dialog.waitFor({ state: 'hidden' });
+        await composer.focus();
+        await page.keyboard.press('Control+End');
+        await paste(oldDataUrl);
+        await page.waitForFunction(() => window.rpImageTest.pendingChatImages.value.length === 3
+            && !window.rpImageTest.isPreparingChatImages.value);
+        await composer.locator('.rp-image-tag-remove').last().click();
+        assert.equal(await composer.locator('.rp-image-tag').count(), 2);
+        await composer.press('Enter');
+        await page.waitForFunction(() => !window.rpImageTest.isConversationBusy.value
+            && window.rpImageTest.chatHistory.value.at(-1)?.role === 'assistant');
+        const ordered = await page.evaluate(() => window.rpImageTest.chatHistory.value.findLast(message => message.role === 'user'));
+        assert.equal(ordered.content, '**前段中段**\n后段');
+        assert.deepEqual(ordered.imageAttachments.map(image => image.offset), [4, 9]);
+        const sent = page.locator('.rp-inline-image-message').last();
+        assert.deepEqual(await sent.locator('.rp-image-tag-open').allTextContents(), ['剪贴板图片.png', 'cat.jpg']);
+        assert.equal(await sent.locator('strong .rp-image-tag-open').count(), 1);
+        assert.match(await sent.textContent(), /前段剪贴板图片\.png中段\s*cat\.jpg后段/);
+        const wire = requests.at(-1).messages.find(message => Array.isArray(message.content) && images({ messages: [message] }).length === 2).content;
+        const imageIndexes = wire.flatMap((part, index) => part.type === 'image_url' ? [index] : []);
+        assert.match(wire.slice(0, imageIndexes[0]).map(part => part.text).join(''), /前段/);
+        assert.match(wire.slice(imageIndexes[0] + 1, imageIndexes[1]).map(part => part.text).join(''), /中段/);
+        assert.match(wire.slice(imageIndexes[1] + 1).map(part => part.text).join(''), /后段/);
+        assert.doesNotMatch(textPayload(requests.at(-1)), /[\uE000\uE001]/);
+        console.log('PASS inline paste and file selection preserve caret order, hover, PNG clipboard copy, removal, Markdown and model content order');
+
         await page.evaluate(async () => {
             const s = window.rpImageTest;
             await s.saveCharactersNow();
@@ -174,6 +230,8 @@ const hasViewer = body => body.tools?.some(tool => tool.function.name === 'tool_
         await ready();
         await page.evaluate(() => { const s = window.rpImageTest; s.showUserSetupModal.value = false; s.currentView.value = 'chat'; });
         await page.waitForFunction(() => [...document.querySelectorAll('.has-user-images img')].some(img => img.src.startsWith('blob:') && img.naturalWidth > 0));
+        await page.locator('.rp-inline-image-message .rp-image-tag-open').nth(1).click();
+        await dialog.locator('img').waitFor();
         const restored = await page.evaluate(() => window.rpImageTest.chatHistory.value.flatMap(item => item.imageAttachments || []));
         assert.ok(restored.some(image => image.id === newId && image.description === '桌上的蔬菜沙拉。'));
         assert.deepEqual(errors, []);

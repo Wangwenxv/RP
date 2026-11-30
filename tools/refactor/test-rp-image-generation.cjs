@@ -131,7 +131,9 @@ test('Generated and uploaded RP images travel through branch export and import w
     const h = harness(), binding = h.add();
     await h.s.startGeneratedImageTask('http://local/rp-image', false, binding).promise;
     const assetId = binding.message.generatedImages[0].assetId;
-    const player = { role: 'user', imageAttachments: [{ id: 'photo-fixture', assetId, description: '测试照片' }] };
+    const player = { role: 'user', content: '看看这张照片。', imageAttachments: [
+        { id: 'photo-fixture', assetId, name: '测试.png', offset: 2, description: '测试照片' }
+    ] };
     const branch = { branchId: 'main', messages: [binding.message, player], wechatTimeline: [] };
     const fork = { branchId: 'fork', messages: [player], wechatTimeline: [] };
     const B = h.context.window.RPHubBranchChat;
@@ -147,6 +149,8 @@ test('Generated and uploaded RP images travel through branch export and import w
         const [image] = prepared.chats.get(branchId).messages.at(-1).imageAttachments;
         assert.equal(image.assetId, 'new-image-id');
         assert.equal(image.id, 'photo-fixture');
+        assert.equal(image.name, '测试.png');
+        assert.equal(image.offset, 2);
         assert.equal(image.description, '测试照片');
     }
     assert.ok(prepared.entries.some(([key, value]) => key === 'wechat_media_blob_new-image-id' && value instanceof Blob));

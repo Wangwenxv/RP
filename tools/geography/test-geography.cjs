@@ -36,8 +36,13 @@ test('模糊实验楼、下沉广场、篮球场返回多个候选；唯一别�
     assert.equal(G.resolve(W, 'B栋').place.id, 'teaching-B'); assert.equal(G.resolve(W, '不存在的商场').status, 'unknown_place');
 });
 test('剧情时间与跨日到达/门禁风险，不采用计算机现实时间', () => {
-    const r = G.route(W, '实验楼A区', '13栋', { time: '22:40' });
-    assert.ok(r.warnings.some(n => n.includes('23:00')));
+    const r = G.route(W, '实验楼A区', '13栋', { time: '23:20' });
+    assert.ok(r.warnings.some(n => n.includes('00:00—06:00')));
+    assert.ok(!G.route(W, '实验楼A区', '13栋', { time: '22:40' }).warnings.some(n => n.includes('00:00—06:00')));
+    // 00:00—06:00 是封闭时段，凌晨到达仍要提示；6 点开门后不再提示。
+    assert.ok(G.route(W, '实验楼A区', '13栋', { time: '02:40' }).warnings.some(n => n.includes('00:00—06:00')));
+    assert.ok(!G.route(W, '实验楼A区', '13栋', { time: '07:00' }).warnings.some(n => n.includes('00:00—06:00')));
+    assert.ok(G.route(W, '南苑13栋', '贝岗街口', { time: '23:10' }).warnings.some(n => n.includes('23:00—06:00')));
     assert.equal(G.route(W, '实验楼A区', '13栋', { time: '23:50' }).arrival[1].dayOffset, 1);
     assert.equal(G.route(W, '13栋', '实验楼A区', { time: '25:90' }).status, 'invalid_time');
 });
@@ -78,7 +83,7 @@ test('明确角色全名到达可定位；/geo只能由人类设定，不是工�
 });
 test('实际工具查询只返回局部资料；公共世界无角色住址/旧私人经历', () => {
     const r = G.execute(W, { user: {}, character: {} }, { operation: 'place', query: '图书馆' });
-    assert.equal(r.access.close, '22:30'); assert.ok(JSON.stringify(r).length < 3500);
+    assert.equal(r.access.close, '24:00'); assert.ok(JSON.stringify(r).length < 3500);
     const publicText = JSON.stringify(W.districts); assert.ok(!publicText.includes('她第一次跟他出去住')); assert.ok(!publicText.includes('他的固定位置'));
     assert.equal(G.execute(W, { user: {}, character: {} }, { operation: 'route', from: 'user', to: 'character' }).status, 'needs_location');
     assert.throws(() => G.execute(W, {}, { operation: 'status', mutate: '13栋' }));
@@ -200,7 +205,7 @@ test('微信本次连发同时预取B栋和图书馆简介，不把图书馆问�
     const h = adapter(); h.s.wechatTimeline.value = ['8点左右', '多穿衣服了没', '你在图书馆吗？', '我在B栋401'].map((content, i) => ({ channel: 'wechat', ...message('user', content, 'w' + i) }));
     const prompt = h.s.buildGeographyPrompt(); const result = JSON.parse(prompt.split('）：').at(-1).trim());
     assert.deepEqual(json(result.mentionedPlaces.map(p => p.id)), ['teaching-B', 'library']);
-    assert.equal(result.mentionedPlaces[1].function, '借阅与自习'); assert.equal(result.mentionedPlaces[1].access.close, '22:30');
+    assert.equal(result.mentionedPlaces[1].function, '借阅与自习'); assert.equal(result.mentionedPlaces[1].access.close, '24:00');
     assert.equal(result.locations.user.placeId, 'teaching-B'); assert.equal(result.locations.character.status, 'unknown');
     assert.ok(!prompt.includes('【空间性格】')); assert.ok(prompt.length < 6000);
     h.s.wechatTimeline.value.push({ channel: 'wechat', ...message('assistant', '我不在图书馆'), }, { channel: 'wechat', ...message('user', '谢谢啦') });

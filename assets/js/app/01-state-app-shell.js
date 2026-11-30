@@ -220,7 +220,7 @@
         const autoResizeInput = () => {
             if (inputBox.value) {
                 inputBox.value.style.height = 'auto';
-                if (userInput.value === '') {
+                if (userInput.value === '' && pendingChatImages.value.length === 0) {
                     inputBox.value.style.height = '';
                 } else {
                     inputBox.value.style.height = Math.min(inputBox.value.scrollHeight, 180) + 'px';

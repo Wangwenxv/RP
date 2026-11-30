@@ -775,7 +775,7 @@
         __s.buildWechatCharacterCard = buildWechatCharacterCard;
 
         /**
-         * 微信侧世界书：只认「手动选中」的条目，选中即全量注入。
+         * 微信侧世界书：缺省选中所有可用条目，选中即全量注入。
          * 不像 RP 那样扫关键词触发 —— 微信是短对话，没有足够正文去扫，且用户要的是
          * 「我挑哪几条设定，微信就按哪几条理解」。
          * 条目没有稳定 id（normalizeWorldInfoEntry 不生成），所以按 comment 认领，
@@ -796,11 +796,11 @@
         }));
         __s.wechatWorldInfoOptions = wechatWorldInfoOptions;
 
+        const allWechatWorldInfoComments = () => normalizeTrimmedList(wechatWorldInfoOptions.value
+            .filter(option => option.enabled && option.selectable).map(option => option.comment));
         const selectedWechatWorldInfoComments = () => {
-            const raw = __s.currentCharacter.value?.wechatWorldInfoComments;
-            return new Set((Array.isArray(raw) ? raw : [])
-                .map(comment => String(comment || '').trim())
-                .filter(Boolean));
+            const saved = __s.currentCharacter.value?.wechatWorldInfoComments;
+            return new Set(Array.isArray(saved) ? normalizeTrimmedList(saved) : allWechatWorldInfoComments());
         };
 
         /** 格式与 RP 侧 joinContent 一致：`[条目名]\n正文`，按 order 升序（同 RP 组内排序）。 */
@@ -830,7 +830,7 @@
          */
         const WECHAT_PRESET_PREVIEW_LEN = 60;
         const wechatPresetOptions = computed(() => __s.presets.value
-            .map(__s.normalizePreset)
+            .map(preset => __s.normalizePreset(preset))
             .map((preset, index) => ({
                 index,
                 name: String(preset.name || '').trim(),
@@ -839,18 +839,19 @@
             .filter(option => option.name && option.preview));
         __s.wechatPresetOptions = wechatPresetOptions;
 
+        const allWechatPresetNames = () => normalizeTrimmedList(wechatPresetOptions.value.map(option => option.name));
         const selectedWechatPresetNames = () => {
-            const raw = __s.currentCharacter.value?.wechatPresetNames;
-            return new Set((Array.isArray(raw) ? raw : [])
-                .map(name => String(name || '').trim())
-                .filter(Boolean));
+            const saved = __s.currentCharacter.value?.wechatPresetNames;
+            return new Set(Array.isArray(saved) ? normalizeTrimmedList(saved) : allWechatPresetNames());
         };
+        __s.selectAllWechatWorldInfo = () => { wechatSettingsDraft.worldInfoComments = allWechatWorldInfoComments(); };
+        __s.selectAllWechatPresets = () => { wechatSettingsDraft.presetNames = allWechatPresetNames(); };
 
         const selectedWechatPresets = () => {
             const selected = selectedWechatPresetNames();
             if (!selected.size) return [];
             return __s.presets.value
-                .map(__s.normalizePreset)
+                .map(preset => __s.normalizePreset(preset))
                 .filter(preset => preset.wechatContent.trim()
                     && selected.has(String(preset.name || '').trim()));
         };
@@ -1362,8 +1363,13 @@
             char.wechatScene = String(wechatSettingsDraft.scene || '').trim();
             char.wechatPersona = String(wechatSettingsDraft.persona || '');
             char.wechatSpeed = WECHAT_SPEEDS[wechatSettingsDraft.speed] ? wechatSettingsDraft.speed : 'normal';
-            char.wechatWorldInfoComments = normalizeTrimmedList(wechatSettingsDraft.worldInfoComments);
-            char.wechatPresetNames = normalizeTrimmedList(wechatSettingsDraft.presetNames);
+            const saveSelection = (key, draft, defaults) => {
+                const selected = normalizeTrimmedList(draft);
+                if (Array.isArray(char[key]) || selected.length !== defaults.length
+                    || selected.some(name => !defaults.includes(name))) char[key] = selected;
+            };
+            saveSelection('wechatWorldInfoComments', wechatSettingsDraft.worldInfoComments, allWechatWorldInfoComments());
+            saveSelection('wechatPresetNames', wechatSettingsDraft.presetNames, allWechatPresetNames());
             char.wechatStickerRate = wxProtocol.normalizeStickerTier(wechatSettingsDraft.stickerRate);
             char.wechatImageSearchEnabled = wechatSettingsDraft.imageSearchEnabled === true;
             char.wechatImageGenerationEnabled = wechatSettingsDraft.imageGenerationEnabled === true;

@@ -382,7 +382,9 @@
                     const cleanSourceContent = (source) => {
                         // 普通历史只带正文，旧思考中的预测/待行动方案不能反复作为背景输入。
                         // 本轮原生工具的必要推理与签名由 activeToolMessages 单独保留。
-                        const parsedData = parseCot(source.content || '');
+                        const rawContent = source.role === 'user' && rpImageTurn.fresh.size
+                            ? __s.markRpFreshImagePositions(source, rpImageTurn) : source.content || '';
+                        const parsedData = parseCot(rawContent);
                         let content = __s.stripUiTemplateContextInjection(parsedData.main);
                         if (!__s.settings.uiTemplateEnabled || !__s.settings.uiTemplateMainModelAnalysis) content = stripUiTemplateUpdateBlock(content);
                         content = __s.stripDisabledImageGenContext(__s.stripNextResponsePrompt(content));

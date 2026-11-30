@@ -39,6 +39,7 @@ const check = (name, ok, extra = '') => { results.push({ name, ok, extra }); con
   // CDN 兜底：marked/DOMPurify 网络不通时也能渲染（沙箱内 CDN 常超时）
   // 并捕获根组件 proxy：prod 构建会清空 app._instance，但 app.mount() 返回根 proxy。
   await page.addInitScript(() => {
+    localStorage.setItem('roleplay_hub_update_id', '99999');
     window.marked = window.marked || { use() { }, parse: (t) => String(t) };
     window.DOMPurify = window.DOMPurify || { sanitize: (t) => String(t) };
     // 拦截 Vue 的挂载：prod 构建会清空 app._instance，只能从 mount() 返回值拿根 proxy。
@@ -293,10 +294,11 @@ const check = (name, ok, extra = '') => { results.push({ name, ok, extra }); con
   console.log('\n== 双向衔接（RP ↔ 微信，黑盒：拦截真实请求体）==');
   // 微信侧请求应带上完整角色卡前提 + 对方信息
   const wxCall = [...captured].reverse().find(c => c.isWechat);
+  const rpBlockIndex = wxCall?.contents.findIndex(content => content.includes('【roleplay 剧情'));
   // RP 上下文不再堆在 system 里，而是按时间线还原成消息序列
   check('RP 剧情块按时间顺序排在微信消息之前',
     !!wxCall
-    && wxCall.contents[1]?.includes('【roleplay 剧情')
+    && rpBlockIndex > 0 && rpBlockIndex < wxCall.contents.length - 1
     && wxCall.contents[wxCall.contents.length - 1]?.includes('在吗'),
     JSON.stringify(wxCall ? wxCall.contents.map(c => c.replace(/\n/g, ' ').slice(0, 22)) : []));
   check('微信 system prompt 不再重复塞 RP 摘要',
@@ -317,7 +319,7 @@ const check = (name, ok, extra = '') => { results.push({ name, ok, extra }); con
   check('微信 prompt 含表情包策略', !!wxCall && wxCall.sysContent.includes('表情包策略'));
   // 回归：内置 RP 写作预设（禁止规则/防神化）曾按名字白名单无条件注入，把 prompt 淹掉
   check('微信 prompt 不再泄漏内置 RP 写作预设',
-    !!wxCall && !wxCall.sysContent.includes('<prohibited_content>') && !wxCall.sysContent.includes('<R-LOGIC>'));
+    !!wxCall && !wxCall.sysContent.includes('<prohibited_content>') && !wxCall.sysContent.includes('【人物成立】'));
 
   // 回 RP：发一条 RP 消息，最新 user 消息应被注入"后来你们在微信上聊了这些"剧情段
   const backToRp = await page.evaluate(async () => {
@@ -397,12 +399,31 @@ const check = (name, ok, extra = '') => { results.push({ name, ok, extra }); con
   check('预设列表 DOM 与选项数一致', drawer.listCounts[1] === drawer.presetNames.length,
     'dom=' + drawer.listCounts[1] + ' opt=' + drawer.presetNames.length);
   check('打开设置时草稿回填已勾选条目', JSON.stringify(drawer.draftComments) === JSON.stringify(['画室设定']), JSON.stringify(drawer.draftComments));
-  check('打开设置时草稿预设为空', Array.isArray(drawer.draftPresets) && drawer.draftPresets.length === 0, JSON.stringify(drawer.draftPresets));
+  check('打开设置时默认选中所有微信预设', JSON.stringify(drawer.draftPresets) === JSON.stringify([...new Set(drawer.presetNames)]), JSON.stringify(drawer.draftPresets));
   check('打开设置时草稿回填表情包档位', drawer.draftTier === 'low', drawer.draftTier);
   check('保存后档位写回角色', drawer.savedTier === 'off', drawer.savedTier);
   check('保存后世界书选择写回角色', JSON.stringify(drawer.savedComments) === JSON.stringify(['画室设定']), JSON.stringify(drawer.savedComments));
-  check('保存后预设选择写回角色', Array.isArray(drawer.savedPresets) && drawer.savedPresets.length === 0, JSON.stringify(drawer.savedPresets));
+  check('保存其他设置仍保留微信预设的默认选择', drawer.savedPresets === undefined, JSON.stringify(drawer.savedPresets));
   check('保存后抽屉关闭', drawer.drawerClosed === true);
+  await page.evaluate(() => {
+    window.__APP_PROXY__.showUserSetupModal = false;
+    window.__APP_PROXY__.openWechatSettings();
+  });
+  await page.getByRole('button', { name: '全选世界书' }).click();
+  const selectedWorldInfo = await page.evaluate(() => {
+    const root = window.__APP_PROXY__;
+    const draft = [...root.wechatSettingsDraft.worldInfoComments];
+    root.wechatSettingsDraft.presetNames = [];
+    return { draft, available: [...new Set(root.wechatWorldInfoOptions.filter(item => item.enabled && item.selectable).map(item => item.comment))] };
+  });
+  check('可一键勾选全部可用世界书', JSON.stringify(selectedWorldInfo.draft) === JSON.stringify(selectedWorldInfo.available));
+  await page.getByRole('button', { name: '全选预设' }).click();
+  const selectedPresets = await page.evaluate(() => {
+    const root = window.__APP_PROXY__;
+    root.showWechatSettings = false;
+    return [...root.wechatSettingsDraft.presetNames];
+  });
+  check('可一键勾选全部微信预设', JSON.stringify(selectedPresets) === JSON.stringify(drawer.draftPresets));
 
   console.log('\n== 切角色：时间线按角色隔离（游标不串）==');
   const isolation = await page.evaluate(async () => {
@@ -952,9 +973,12 @@ const check = (name, ok, extra = '') => { results.push({ name, ok, extra }); con
   check('微信侧前情提要在对话记录里、不再进 system',
     !!recapWx && !recapWx.sysContent.includes('【前情提要】')
     && recapWx.contents.some(c => c.includes('【前情提要')));
-  check('前情提要排在微信历史首条（未被覆盖内容之前）',
-    !!recapWx && recapWx.contents.findIndex(c => c.includes('【前情提要')) === 1,
-    recapWx ? String(recapWx.contents[1] || '').slice(0, 24) : '');
+  const wxRecapIndex = recapWx?.contents.findIndex(content => content.includes('【前情提要'));
+  const firstWxHistoryIndex = recapWx?.contents.findIndex(content =>
+    /【发送时间|【roleplay 剧情|最近微信原文|微信后续/.test(content));
+  check('前情提要排在微信历史之前',
+    wxRecapIndex > 0 && firstWxHistoryIndex > wxRecapIndex,
+    `recap=${wxRecapIndex} history=${firstWxHistoryIndex}`);
   check('微信历史剔除被覆盖的旧微信段',
     !!recapWx && !!recapState.firstWx && !recapWx.contents.some(c => c.includes(recapState.firstWx)),
     recapState.firstWx);

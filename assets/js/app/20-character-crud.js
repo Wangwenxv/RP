@@ -40,8 +40,6 @@
                 wechatScene: '',
                 wechatPersona: '',
                 wechatSpeed: 'normal',
-                wechatWorldInfoComments: [],
-                wechatPresetNames: [],
                 wechatStickerRate: window.RPHubWeChatProtocol.DEFAULT_STICKER_TIER
             };
             __s.editorTab.value = 'basic';
@@ -75,8 +73,9 @@
                 wechatSpeed: ['fast', 'normal', 'slow'].includes(__s.editingCharacter.data.wechatSpeed)
                     ? __s.editingCharacter.data.wechatSpeed
                     : 'normal',
-                wechatWorldInfoComments: normalizeTrimmedList(__s.editingCharacter.data.wechatWorldInfoComments),
-                wechatPresetNames: normalizeTrimmedList(__s.editingCharacter.data.wechatPresetNames),
+                ...Object.fromEntries(['wechatWorldInfoComments', 'wechatPresetNames']
+                    .filter(key => Array.isArray(__s.editingCharacter.data[key]))
+                    .map(key => [key, normalizeTrimmedList(__s.editingCharacter.data[key])])),
                 wechatStickerRate: window.RPHubWeChatProtocol.normalizeStickerTier(
                     __s.editingCharacter.data.wechatStickerRate
                 ),

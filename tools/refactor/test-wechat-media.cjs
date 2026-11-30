@@ -75,6 +75,31 @@ const characterRef = id => ({ id, name: id, kind: 'character', description: '角
 
 const diaryFixture = { markdown: '2024.10.28\n线索：海边、粉紫球衣、指镜头\n海边风大，她穿粉紫球衣，伸手指镜头。他说，看都看完了。' };
 
+test('微信缺省采用全部可用的预设和世界书，角色保存的空选项和子集继续生效', async () => {
+  const h = harness(async () => ({ content: '{"messages":[{"type":"text","content":"收到"}]}' }));
+  h.s.normalizePreset = preset => ({ role: 'system', wechatContent: '', ...preset });
+  h.s.presets.value = [
+    { name: '微信规则', wechatContent: '微信默认规则', enabled: false },
+    { name: '示例', role: 'user', wechatContent: '微信预注入示例' },
+    { name: 'RP 规则', content: '只有 RP 的文案' }
+  ];
+  h.s.worldInfo.value = [
+    { comment: '画室', content: '默认画室设定' },
+    { comment: '教室', content: '默认教室设定' },
+    { comment: '停用', content: '停用的设定', enabled: false },
+    { content: '未命名的设定' }
+  ];
+  await h.send('你好');
+  const initial = JSON.stringify(h.requests.at(-1).messages);
+  for (const text of ['微信默认规则', '微信预注入示例', '默认画室设定', '默认教室设定']) assert.ok(initial.includes(text), text);
+  for (const text of ['只有 RP 的文案', '停用的设定', '未命名的设定']) assert.ok(!initial.includes(text), text);
+  Object.assign(h.s.currentCharacter.value, { wechatPresetNames: [], wechatWorldInfoComments: ['教室'] });
+  await h.send('再聊一句');
+  const customized = JSON.stringify(h.requests.at(-1).messages);
+  assert.match(customized, /默认教室设定/);
+  assert.doesNotMatch(customized, /微信默认规则|微信预注入示例|默认画室设定/);
+});
+
 test('改名上传的同一份照片匹配日记，文件名和摘要都留在本地', async () => {
   const h = harness(async () => ({ content: '{"messages":[{"type":"text","content":"你又来"}]}' }));
   const originalBytes = 'archived image bytes';
