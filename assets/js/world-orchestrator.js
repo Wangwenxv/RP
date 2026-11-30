@@ -140,6 +140,8 @@
                 if (unfinished) throw new Error('有尚未完成的世界回合，请先重试或停止它，再发送新的输入');
                 const kind = options.kind || 'wechat';
                 if (!['wechat', 'rp', 'advance'].includes(kind)) throw new Error('未知世界回合类型');
+                const worldContinue = options.worldContinue === true;
+                const Story = window.RPHubWorldStory;
                 const pendingInputs = window.RPHubWorldChat?.pendingInputs(snapshot, options.conversationId) || [];
                 const savedInput = options.existingInputEventId ? snapshot.events.find(e => e.eventId === options.existingInputEventId) : null;
                 if (options.existingInputEventId && (kind !== 'rp' || !savedInput || savedInput.kind !== 'player.input'
@@ -147,43 +149,63 @@
                     || savedInput.conversationId !== options.conversationId
                     || snapshot.events.some(e => e.kind === 'turn.updated' && e.seq > savedInput.seq))) throw new Error('只能继续尚未重新回应的 RP 输入');
                 const text = savedInput ? savedInput.payload.text : options.replyOnly ? pendingInputs.map(e => e.payload.text).join('\n') : String(options.text || '').trim();
-                if (!text && kind !== 'advance') throw new Error('请先输入消息或剧情');
+                if (!text && kind !== 'advance' && !worldContinue) throw new Error('请先输入消息或剧情');
                 if (text.length > 30000) throw new Error('玩家本轮输入过长');
-                if (options.storyTime && (!Number.isFinite(timeNumber(options.storyTime))
-                    || timeNumber(options.storyTime) < timeNumber(snapshot.storyTime))) throw new Error('剧情时间不能无效或倒退；回到过去请使用世界分支');
                 const conversation = conversationOf(snapshot, options.conversationId);
                 if (kind === 'wechat' && (!conversation || conversation.kind === 'rp'
                     || !participants(snapshot, conversation).includes(snapshot.definition.playerActorId))) throw new Error('玩家不能在这个会话发送微信');
+                if (worldContinue && (kind !== 'rp' || conversation?.kind !== 'rp' || text || options.replyOnly || savedInput))
+                    throw new Error('世界续演需要在 RP 中单独发起');
+                let newTime = options.storyTime || snapshot.storyTime;
+                if (worldContinue && options.advanceToBeat) {
+                    const next = Story.state(snapshot);
+                    if (!next?.due || !next.nextActorActive) throw new Error('当前没有可推进的下一场');
+                    newTime = timeNumber(next.due) > timeNumber(snapshot.storyTime) ? next.due : snapshot.storyTime;
+                }
+                if (!Number.isFinite(timeNumber(newTime)) || timeNumber(newTime) < timeNumber(snapshot.storyTime))
+                    throw new Error('剧情时间不能无效或倒退；回到过去请使用世界分支');
+                const beat = worldContinue ? Story.beatAt(snapshot, newTime) : null;
                 const savedWitnesses = savedInput?.access.principals.filter(id => id !== snapshot.definition.playerActorId);
-                const selected = kind === 'wechat' ? participants(snapshot, conversation)
+                const selected = worldContinue ? Story.activeActors(snapshot).map(a => a.actorId)
+                    : kind === 'wechat' ? participants(snapshot, conversation)
                     : savedInput ? savedInput.payload.sceneActorIds || (savedInput.payload.inputMode === 'author_premise'
                         ? snapshot.definition.actors.filter(a => canSimulate(snapshot, a.actorId)).map(a => a.actorId) : savedWitnesses) : (options.actorIds || []);
                 if (selected.some(id => !actor(snapshot, id))) throw new Error('本轮人物不存在');
-                const ordered = kind === 'advance' ? [] : candidateOrder(snapshot, selected, text).slice(0, 3);
+                let ordered = [];
+                if (worldContinue) {
+                    if (!selected.length) throw new Error('请先添加参与剧情的 NPC');
+                    const prior = snapshot.events.findLast(e => e.kind === 'turn.updated' && e.payload.turn?.inputMode === 'world_continue'
+                        && e.payload.turn.status === 'complete')?.payload.turn.queue?.[0]?.actorId;
+                    ordered = [beat?.actorId || selected[(selected.indexOf(prior) + 1) % selected.length]];
+                } else if (kind !== 'advance') ordered = candidateOrder(snapshot, selected, text).slice(0, 3);
+                const worldBeatEventId = beat ? Core().id('event') : null;
                 turn = { turnId: options.turnId || uuid(), sessionId, branchId: snapshot.branchId, kind, text, conversationId: options.conversationId || null,
-                    witnessActorIds: kind === 'rp' ? [...new Set(savedInput ? savedWitnesses : options.witnessActorIds || selected)] : [],
+                    witnessActorIds: kind === 'rp' && !worldContinue ? [...new Set(savedInput ? savedWitnesses : options.witnessActorIds || selected)] : [],
                     status: 'running', queue: ordered.map(id => ({ actorId: id, conversationId: options.conversationId || null, depth: 0 })),
                     stepIndex: 0, completedActorIds: [], actorResults: {}, callsUsed: 0, totalCalls: 0,
-                    sceneEventIds: [], usage: [], retryCount: 0, inputMode: savedInput?.payload.inputMode || options.inputMode || 'player_action',
+                    sceneEventIds: [], usage: [], retryCount: 0, inputMode: worldContinue ? 'world_continue' : savedInput?.payload.inputMode || options.inputMode || 'player_action',
+                    ...(worldBeatEventId ? { worldBeatEventId } : {}),
                     existingInputEventId: savedInput?.eventId || null, previousStoryTime: snapshot.storyTime,
                     inputMessageIds: pendingInputs.map(e => e.eventId) };
                 budget = { callsUsed: 0, maxCalls: Math.max(6, Math.min(18, Number(apiConfig?.maxWorldCalls) || 6)) };
                 const inputPrincipals = kind === 'wechat' ? participants(snapshot, conversation)
                     : [snapshot.definition.playerActorId, ...turn.witnessActorIds];
-                const newTime = options.storyTime || snapshot.storyTime;
                 const atSnapshot = { ...snapshot, storyTime: newTime };
-                const events = savedInput || options.replyOnly || kind === 'advance' ? [] : [eventDraft(turn, atSnapshot, 'player.input', snapshot.definition.playerActorId,
+                const events = savedInput || options.replyOnly || kind === 'advance' || worldContinue ? [] : [eventDraft(turn, atSnapshot, 'player.input', snapshot.definition.playerActorId,
                     options.conversationId || null, { text, channel: kind, inputMode: turn.inputMode,
                         ...(kind === 'rp' ? { sceneActorIds: selected } : {}) }, inputPrincipals)];
                 if (kind === 'wechat' && !options.replyOnly) events.push(eventDraft(turn, atSnapshot, 'message.sent', snapshot.definition.playerActorId,
                     options.conversationId, { text, type: 'text' }, inputPrincipals));
-                if (kind === 'rp') {
+                if (kind === 'rp' && !worldContinue) {
                     const input = savedInput || events.find(e => e.kind === 'player.input');
                     if (!input.eventId) input.eventId = Core().id('event');
                     for (const id of turn.witnessActorIds.filter(id => !Projection().hasObserved(snapshot, input.eventId, id)))
                         events.push(eventDraft(turn, atSnapshot, 'observation.acquired', id, options.conversationId,
                             { eventIds: [input.eventId] }, [id], [input.eventId]));
                 }
+                if (beat) events.push({ ...eventDraft(turn, atSnapshot, 'world.fact_asserted', beat.actorId, conversation.conversationId,
+                    { text: beat.text, title: beat.title, evidenceStatus: 'story_beat', storyArcId: beat.arcId }, [beat.actorId], [beat.arcId]),
+                    eventId: worldBeatEventId });
                 await commit(`${turn.turnId}:input`, events, { ...saveTurn(), storyTime: newTime });
             }
             if (turn.kind === 'rp' && turn.inputMode === 'author_premise' && !turn.directorApplied && window.RPHubWorldDirector) {
@@ -273,9 +295,13 @@
                         group.conversationId, { eventIds: group.events.map(event => event.eventId) }, [step.actorId], group.events.map(event => event.eventId)));
                     await commit(`${turn.turnId}:read:${step.actorId}:${snapshot.revision}`, readEvents, saveTurn());
                 }
+                const storyFact = stepIndex === 0 && turn.worldBeatEventId
+                    ? snapshot.events.find(e => e.eventId === turn.worldBeatEventId && e.actorId === step.actorId) : null;
                 const stimulus = isWechat ? Context().observed(snapshot, step.actorId).filter(event => event.conversationId === step.conversationId)
                     .slice(-5).map(event => `${actor(snapshot, event.actorId)?.name || event.actorId}: ${Context().textOf(event)}`).join('\n')
                     : (turn.witnessActorIds.includes(step.actorId) ? `${turn.inputMode === 'author_premise' ? '【作者剧情前提】' : '【玩家明确输入】'}\n${turn.text}`
+                        : storyFact ? `【你此刻得知的事】${Context().textOf(storyFact)}\n按你自己的处境回应，可以独自处理，也可以暂时不参与。玩家角色是否知道、如何回应，由实际见闻和玩家输入决定。`
+                        : turn.inputMode === 'world_continue' && stepIndex === 0 ? '在当前剧情时间里继续自己的生活。优先推进一件有因果的小事或你手头未完成的事务，保持你自己的处境和节奏。玩家没有新增行动或回复。'
                         : turn.kind === 'advance' ? `世界时间从 ${turn.previousStoryTime || snapshot.storyTime} 推进到 ${snapshot.storyTime}。根据你实际获知的信息与当前状态继续自己的生活；你可以保持现状，不必强行行动。`
                             : '根据你实际获知的信息，继续自己的场景。');
                 let beforeRevision = snapshot.revision;
@@ -451,7 +477,8 @@
             await commit(`${turn.turnId}:activity:${turn.retryCount || 0}:${snapshot.revision}`, [], saveTurn('complete'), false);
             return snapshot;
         } catch (error) {
-            if (snapshot && turn && budget && turn.status !== 'complete') {
+            if (snapshot && turn && budget && turn.status !== 'complete'
+                && (turn.inputMode !== 'world_continue' || snapshot.turns?.[turn.turnId])) {
                 turn.error = { name: error.name || 'Error', message: error.message };
                 turn.status = error.name === 'AbortError' ? 'paused' : 'failed';
                 if (activity) turn.activity = activity.snapshot();

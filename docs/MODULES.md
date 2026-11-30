@@ -38,7 +38,7 @@
 | 32 | `32-full-backup.js` | 整库备份导出、导入预览和恢复 |
 | 33 | `33-conversation-clear.js` | RP/微信本段或全部清空、派生数据事务与晚到请求隔离 |
 | 34 | `34-history-retrieval.js` | RP/微信原文搜索/读取、当前分支来源、临时预算与原生工具包装 |
-| 35 | `35-world-session.js` | 多角色世界创建、存档、会话、状态与分支 |
+| 35 | `35-world-session.js` | 多角色世界创建、存档、会话、状态、分支、RP 续演与剧情草稿 |
 | 36 | `36-chat-map.js` | 聊天地图抽屉、角色位置与玩家位置入口 |
 
 > 微信的当前协议和维护入口见 [实现交接](./wechat-and-RP.md)。`wechat-media.js` 是独立资源服务，不属于 app 模块；图片二进制不进入历史文本。
@@ -77,6 +77,8 @@
 后续多调用与context/batch组合查询在`api-utils`、`30`、`15`、`25`接线，默认brief并提供本轮本地速查。当前预算与协议见[地理工具与费用](./geography-tools-cost.md)。
 
 `30-geography.js`（`geography`）接入RP/微信共享地图与工具；`geography.js`负责别名、道路寻路与位置证据重放；`worlds/*.json`是共享资料源，`world-data.js`是生成的浏览器注册表。RP挂点`15/18`，微信挂点`25`，卡扩展往返`core-utils/22`。使用、地图替换及待校准限制见[地理交接](./geography-pilot.md)。
+
+`world-story.js` 从世界分支事件推导剧情进度并编译导演草稿。空输入 RP 由 `world-orchestrator.js` 选择首个出场 NPC 和到期事件，交 `scene-narrator.js` 组织正文。见 [世界续演与剧情走向](./Multi-Agent-Engineering/09-world-time-and-records.md#世界续演与剧情走向)。
 
 v2（同日）在引擎侧增加`compass`/`relation`/`reachability`，`briefState`改为`(state, world)`并输出`zone`/`point`/`relation`，`contextInfo`带`reach`；适配层据`world.landmarks`现算"从这里出发到各处"的分钟表。角色卡只管能力声明与"她对距离的反应"，不再存分钟数。详见[位置、距离表与卡片剥离](./geography-v2-positions.md)。
 

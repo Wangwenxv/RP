@@ -6,6 +6,7 @@
 
 2026-11-12 本地界面、人物头像、重新编辑与保存提速见 [界面与保存交接](./08-world-ui-and-saving.md)。
 世界时间、连发间隔、视角与可恢复的记录操作见 [时间与记录交接](./09-world-time-and-records.md)。
+空输入续演、导演草稿与分支剧情线见 [世界续演与剧情走向](./09-world-time-and-records.md#世界续演与剧情走向)。
 真实模型生日场景及实测修复见 [生日场景实测](./10-birthday-live-test.md)。
 世界剧情中的原生微信调用、自动打开私聊与返回入口见 [世界微信交接](./11-world-wechat-bridge.md)。
 世界开场白、清空恢复与本轮模型/工具调用状态见 [开场与调用状态交接](./12-world-opening-and-activity.md)。

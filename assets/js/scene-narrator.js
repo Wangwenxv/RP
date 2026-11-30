@@ -6,7 +6,8 @@
         const events = snapshot.events.filter(event => ids.has(event.eventId)
             && ['player.input', 'message.sent', 'action.committed', 'belief.adopted', 'actor.state_changed', 'world.fact_asserted'].includes(event.kind));
         return { storyTime: snapshot.storyTime, player: Context.actorOf(snapshot, snapshot.definition.playerActorId)?.name || '玩家',
-            playerInput: turn.text, actors: (turn.completedActorIds || []).map(id => {
+            playerInput: turn.text, ...(turn.inputMode === 'world_continue' ? { worldContinued: true } : {}),
+            actors: (turn.completedActorIds || []).map(id => {
                 const actor = Context.actorOf(snapshot, id);
                 return { actorId: id, name: actor?.name, publicProfile: actor?.publicProfile || '',
                     state: Context.sceneContext(snapshot, id), decision: turn.actorResults?.[id]?.proposal?.decision || 'unknown' };
@@ -40,6 +41,7 @@
             'actors.state 是本轮确定状态，优先于先前旁白。没有接受的move/departed/arrived，不改变人物地点或写出步行路线。没有NPC新动作时维持现状，不用景物补出新的行动。\n' +
             '逐人检查acceptedEvents：某人物本轮没有已接受的新动作，就不能为其补写洗漱、关机、购物等动作。unansweredActions只表示尚未执行的计划，禁止写成已发生；先前旁白也不能证明这些计划完成。\n' +
             '关系亲密不能覆盖已接受的保密/告知决定。角色主观说法不自动成为客观事实。遇到需要玩家回应的地方自然停下。\n' +
+            'worldContinued 表示这回合没有玩家输入。story_beat 是已经出现的外部事件，应在镜头中交代；事件只属于注明的知情者，给玩家读者看到也不能补写玩家在场、得知或回应。\n' +
             '输出正文即可，不输出分析或 JSON；环境和修辞可以润色，重要行为只能取自 acceptedEvents。' },
             { role: 'user', content: JSON.stringify(packet) }];
         const result = await window.RPHubActorRuntime.request({ purpose: 'narrator', messages, apiConfig, signal,

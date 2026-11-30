@@ -7,7 +7,7 @@
         'world.fact_corrected', 'narration.published', 'belief.adopted',
         'conversation.created', 'conversation.member_joined', 'conversation.member_left',
         'actor.state_changed', 'turn.updated', 'pending.created', 'pending.updated',
-        'pending.completed', 'pending.replaced', 'world.clock_advanced', 'memory.summarized'
+        'pending.completed', 'pending.replaced', 'world.clock_advanced', 'memory.summarized', 'story.arc_configured'
     ]);
     const clone = value => JSON.parse(JSON.stringify(value));
     const fail = (message, code = 'WORLD_INVALID') => { const e = new Error(message); e.code = code; throw e; };
@@ -147,6 +147,8 @@
             }
         }
         if (event.kind === 'conversation.created') normalizeConversation(event.payload.conversation, snapshot.definition, event.seq || 0);
+        if (event.kind === 'story.arc_configured' || (event.kind === 'world.fact_asserted' && event.payload.evidenceStatus === 'story_beat'))
+            window.RPHubWorldStory.validateEvent(event, snapshot);
         if (event.kind === 'world.clock_advanced' && (!Number.isFinite(storyTimeNumber(event.payload.storyTime)) || storyTimeNumber(event.payload.storyTime) < storyTimeNumber(snapshot.storyTime))) fail('剧情时钟事件无效或倒退');
         if (event.kind === 'actor.state_changed' && (!event.payload.state || typeof event.payload.state !== 'object' || Array.isArray(event.payload.state))) fail('人物状态事件无效');
         if (event.kind === 'action.committed' && event.payload.targetActorId && !actors.has(event.payload.targetActorId)) fail('动作目标人物无效');

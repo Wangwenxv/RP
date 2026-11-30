@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs'), path = require('node:path'), http = require('node:http');
 const { pathToFileURL } = require('node:url');
 const { chromium } = require('playwright-core');
-const ROOT = path.resolve(__dirname, '../..'), OUT = path.join(ROOT, '.refactor-tmp/world-chat');
+const ROOT = path.resolve(__dirname, '../..'), OUT = path.join(ROOT, 'tmp/world-chat');
 const requests = [], errors = []; let stage = 'dm', failLin = false, checks = 0;
 let lateResolve;
 let closing = false;
@@ -24,7 +24,8 @@ const proposal = (decision, actions = [], ids = []) => JSON.stringify({ decision
     let browser;
     try {
         fs.mkdirSync(OUT, { recursive: true }); await new Promise(done => server.listen(0, '127.0.0.1', done));
-        browser = await chromium.launch({ channel: 'msedge', headless: true });
+        browser = await chromium.launch({ headless: true, ...(process.env.RP_WORLD_BROWSER_EXECUTABLE
+            ? { executablePath: process.env.RP_WORLD_BROWSER_EXECUTABLE } : { channel: 'msedge' }) });
         const context = await browser.newContext({ acceptDownloads: true, viewport: { width: 1360, height: 950 } }), page = await context.newPage();
         page.on('pageerror', e => errors.push(e.message));
         await page.addInitScript(() => { window.marked = { use() {}, parse: String }; window.DOMPurify = { sanitize: String }; localStorage.setItem('roleplay_hub_update_id', '99999'); });
@@ -40,6 +41,13 @@ const proposal = (decision, actions = [], ids = []) => JSON.stringify({ decision
                 return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ choices: [{ message: {
                     role: 'assistant', content: sources.map(e => e.name + '：' + e.text).join('；') }, finish_reason: 'stop' }] }) });
             }
+            if (body.messages[0]?.content.includes('拟一条可编辑的世界 RP 剧情草稿')) {
+                requests.push({ stage, actorId: 'story-planner', body });
+                const content = JSON.stringify({ title: '操场临时开放', beats: [
+                    { title: '开放通知', actorId: 'qing', delayMinutes: 0, text: '卿看到操场临时开放的校内公告。' }
+                ] });
+                return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ choices: [{ message: { role: 'assistant', content }, finish_reason: 'stop' }] }) });
+            }
             const packet = body.messages.map(m => { try { return JSON.parse(m.content); } catch (_) { return null; } }).find(p => p?.actorId || p?.acceptedEvents);
             const actorId = packet?.actorId, record = { stage, actorId: actorId || 'narrator', body, packet }; requests.push(record);
             if (stage === 'native-wx' && actorId === 'qing') return route.fulfill({ contentType: 'application/json', body: JSON.stringify({
@@ -49,9 +57,11 @@ const proposal = (decision, actions = [], ids = []) => JSON.stringify({ decision
             if (stage === 'late') { lateResolve?.(); await new Promise(done => setTimeout(done, 400)); }
             if (stage === 'group-retry' && actorId === 'linwan' && failLin) { failLin = false; return route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":{"message":"fixture timeout"}}' }); }
             let content;
-            if (!actorId) content = stage === 'native-wx' ? '卿给玩家发去微信：“蛋糕拿到了吗？我在109。”他等待玩家回应。'
+            if (!actorId) content = stage === 'story' ? packet.acceptedEvents.find(e => e.payload.evidenceStatus === 'story_beat').payload.text
+                : stage === 'native-wx' ? '卿给玩家发去微信：“蛋糕拿到了吗？我在109。”他等待玩家回应。'
                 : stage === 'tell' ? '【NPC镜头】林晚把 TRANSFERRED_ONLY 告诉苏祈雪。苏祈雪决定暂时装作不知道。玩家的回应留待本人决定。'
                 : '同一时段，卿改变了晚上的安排；苏祈雪仍依据自己读过的私聊理解玩家去打球，没有得知惊喜。';
+            else if (stage === 'story') content = proposal('act', [{ kind: 'act', text: '苏祈雪把公告的要点记了下来。' }]);
             else if (stage === 'tell' && actorId === 'linwan') content = proposal('act', [{ kind: 'tell', targetActorId: 'suqixue', channel: 'dm', text: 'TRANSFERRED_ONLY：玩家在准备生日惊喜，请装作不知道。' }]);
             else if (stage === 'tell' && actorId === 'suqixue') content = proposal('act', [{ kind: 'remember', text: '读到林晚的转告后，决定暂时装作不知道。' }]);
             else if (stage === 'rp') content = proposal('act', [{ kind: 'act', text: actorId === 'qing' ? '收到取消打球的私聊后，卿改为自己训练。' : '苏祈雪仍以为玩家去打球，继续自己的安排。' }]);
@@ -221,7 +231,7 @@ const proposal = (decision, actions = [], ids = []) => JSON.stringify({ decision
             return !s.worldError.value && b.events.filter(e => e.kind === 'message.sent' && e.actorId === 'player' && e.payload.text === '蛋糕拿到了，正在回去。').length === 1
                 && s.worldConversationId.value === 'dm-qing' && s.worldBurstMode.value === false;
         }));
-        const review = path.join(ROOT, '.tmp-review'); fs.mkdirSync(review, { recursive: true });
+        const review = path.join(OUT, 'review'); fs.mkdirSync(review, { recursive: true });
         await page.locator('.entry-transition').waitFor({ state: 'hidden' });
         await page.locator('.world-view').waitFor({ state: 'visible' });
         await page.waitForFunction(() => document.querySelectorAll('.toast-item').length === 0);
@@ -232,6 +242,52 @@ const proposal = (decision, actions = [], ids = []) => JSON.stringify({ decision
             return document.documentElement.scrollWidth <= window.innerWidth && rect.top >= 0 && rect.bottom <= window.innerHeight + 1;
         }));
         await page.screenshot({ path: path.join(review, 'world-mobile.png'), fullPage: false });
+        await page.evaluate(async () => window.__WORLD_SCOPE__.worldSelectConversation('rp-main'));
+        stage = 'story';
+        await page.getByRole('button', { name: '剧情走向', exact: true }).click();
+        const storyPanel = page.locator('.world-story-panel');
+        await storyPanel.getByRole('button', { name: '请导演拟稿' }).click();
+        await storyPanel.getByLabel('剧情名称').waitFor();
+        check('导演请求返回可编辑草稿，既有私聊原文未发送', await storyPanel.getByLabel('剧情名称').inputValue() === '操场临时开放'
+            && !JSON.stringify(requests.find(r => r.actorId === 'story-planner').body.messages).includes('SECRET_QING_ONLY'));
+        await storyPanel.getByRole('button', { name: '载入苏祈雪示例' }).click();
+        await storyPanel.getByLabel('剧情名称').fill('照片该怎么用 · 试玩');
+        await page.screenshot({ path: path.join(review, 'world-story-mobile.png'), fullPage: false });
+        check('390 像素剧情编辑面板及空输入按钮可用', await storyPanel.isVisible() && await page.evaluate(() =>
+            document.documentElement.scrollWidth <= innerWidth
+            && document.querySelector('.world-story-panel').scrollWidth <= document.querySelector('.world-story-panel').clientWidth + 1));
+        await storyPanel.getByRole('button', { name: '启用这条剧情' }).click();
+        await storyPanel.getByText('已出现 0 / 3 个事件').waitFor();
+        await page.getByRole('button', { name: '关闭世界工具', exact: true }).click();
+        const playerInputs = await page.evaluate(() => window.__WORLD_SCOPE__.worldSnapshot.value.events.filter(e => e.kind === 'player.input').length);
+        const sceneStart = requests.length;
+        await page.getByRole('button', { name: '继续剧情', exact: true }).click();
+        await page.waitForFunction(() => !window.__WORLD_SCOPE__.worldBusy.value);
+        check('空输入直接生成苏祈雪场景，玩家无新增行动', requests.slice(sceneStart).map(r => r.actorId).join(',') === 'suqixue,narrator'
+            && await page.locator('.world-message.narration').last().innerText().then(t => t.includes('公开征集'))
+            && await page.evaluate(count => window.__WORLD_SCOPE__.worldSnapshot.value.events.filter(e => e.kind === 'player.input').length === count, playerInputs));
+        await page.getByRole('button', { name: '剧情走向', exact: true }).click();
+        await storyPanel.getByRole('button', { name: '推进到下一场', exact: true }).click();
+        await storyPanel.getByText('已出现 2 / 3 个事件').waitFor();
+        await page.waitForFunction(() => !window.__WORLD_SCOPE__.worldBusy.value);
+        const storySave = await page.evaluate(() => {
+            const { sessionId, branchId } = window.__WORLD_SCOPE__.worldSnapshot.value;
+            return { sessionId, branchId };
+        });
+        await page.reload();
+        await ready(page);
+        await page.evaluate(async ({ sessionId, branchId }) => {
+            const s = window.__WORLD_SCOPE__;
+            s.showUserSetupModal.value = false;
+            await s.worldOpen(sessionId, branchId);
+            if (s.worldError.value) throw new Error(s.worldError.value);
+            s.currentView.value = 'world';
+            await s.worldSelectConversation('rp-main');
+        }, storySave);
+        await page.getByRole('button', { name: '剧情走向', exact: true }).click();
+        check('下一场只推进一次，刷新恢复剧情进度', await storyPanel.getByText('已出现 2 / 3 个事件').isVisible()
+            && await page.locator('.world-message.narration').last().innerText().then(t => t.includes('更新了征集说明')));
+        await page.getByRole('button', { name: '关闭世界工具', exact: true }).click();
         await page.setViewportSize({ width: 1360, height: 950 }); await page.evaluate(() => window.RPHubTheme.set('dark')); await page.screenshot({ path: path.join(review, 'world-dark.png'), fullPage: false });
         check('桌面与手机截图已保存，页面没有 JavaScript 异常', errors.length === 0);
         const localContext = await browser.newContext(), localPage = await localContext.newPage(), localErrors = [];

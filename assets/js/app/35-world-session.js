@@ -15,6 +15,14 @@
         const worldBurstMode = ref(false), worldMemoryEnabled = ref(true), worldContextBudget = ref(60000), worldProgress = ref('');
         const worldEditing = ref(false), worldEditSource = ref(null);
         const worldRecordDialog = ref(null), worldRecordText = ref(''), worldSendTime = ref(''), worldTrash = ref([]);
+        const worldStoryDraft = ref(null), worldStoryError = ref(''), worldStoryPlanning = ref(false);
+        const Story = () => window.RPHubWorldStory;
+        const worldStory = computed(() => Story().state(worldSnapshot.value));
+        const worldStoryDemo = computed(() => worldSnapshot.value ? Story().demo(worldSnapshot.value) : null);
+        watch(() => [worldSnapshot.value?.sessionId, worldSnapshot.value?.branchId].join('/'), () => {
+            worldStoryDraft.value = null;
+            worldStoryError.value = '';
+        });
         const worldWechatHandoff = ref(null);
         const worldActivity = ref(null);
         let activityTimer = null;
@@ -114,7 +122,7 @@
             cardIssueCache.set(actor.card, { key, issues }); return issues;
         };
         const fail = e => { worldError.value = e?.message || String(e); };
-        const cancel = ({ keepHandoff = false } = {}) => { viewEpoch++; controller?.abort(); controller = null; worldBusy.value = false; worldRecordDialog.value = null; worldProgress.value = ''; clearActivity();
+        const cancel = ({ keepHandoff = false } = {}) => { viewEpoch++; controller?.abort(); controller = null; worldBusy.value = false; worldStoryPlanning.value = false; worldRecordDialog.value = null; worldProgress.value = ''; clearActivity();
             if (!keepHandoff) worldWechatHandoff.value = null; };
         const scroll = async () => { await nextTick(); const node = worldTranscript.value; if (node) node.scrollTop = node.scrollHeight; };
         const accept = async snapshot => {
@@ -351,11 +359,12 @@
         };
         const worldToolLabel = name => ({ tool_wechat: '发送微信', search_my_memory: '查找自己的见闻', read_evidence: '读取原文',
             get_known_person: '查阅已认识的人物', get_scene_context: '查阅场景与地图' })[name] || '查阅人物资料';
-        const worldStop = () => { if (controller) { controller.abort(); finishActivity('stopped'); } };
+        const worldStop = () => { if (controller) { controller.abort(); if (!worldStoryPlanning.value) finishActivity('stopped'); } };
         const worldSend = async () => {
             const c = worldConversation.value, text = worldInput.value.trim();
-            if (!c || !text || worldBusy.value) return;
+            if (!c || worldBusy.value || (!text && c.kind !== 'rp')) return;
             if (worldRetryable.value.length) { fail(new Error('请先继续或结束未完成回合，再发送新的消息')); return; }
+            if (!text) return worldContinueStory();
             if (c.kind !== 'rp' && worldBurstMode.value) {
                 worldBusy.value = true; worldError.value = '';
                 try {
@@ -371,9 +380,62 @@
         };
         const sendTime = () => worldSendTime.value === worldSnapshot.value?.storyTime.slice(0, 16)
             ? worldSnapshot.value.storyTime : worldSendTime.value;
+        const worldContinueStory = (advanceToBeat = false) => {
+            const c = worldConversation.value;
+            if (c?.kind !== 'rp' || worldBusy.value || worldRetryable.value.length || worldPendingRp.value || worldInput.value.trim()) return;
+            return execute({ kind: 'rp', conversationId: c.conversationId, worldContinue: true, advanceToBeat,
+                ...(advanceToBeat ? {} : { storyTime: sendTime() }) });
+        };
         const worldInputKeydown = event => {
             if (event.key !== 'Enter' || event.shiftKey || event.isComposing || event.keyCode === 229) return;
-            event.preventDefault(); worldSend();
+            event.preventDefault();
+            if (worldInput.value.trim()) worldSend();
+        };
+        const worldStartStoryDraft = source => {
+            if (worldBusy.value || !worldSnapshot.value) return;
+            worldStoryError.value = '';
+            worldStoryDraft.value = source === 'demo' ? M.clone(worldStoryDemo.value)
+                : { title: '', beats: [Story().newBeat(worldNpcs.value[0]?.actorId || '')] };
+        };
+        const worldAddStoryBeat = () => {
+            if (worldStoryDraft.value?.beats.length < 6) worldStoryDraft.value.beats.push(Story().newBeat(worldNpcs.value[0]?.actorId || ''));
+        };
+        const worldProposeStory = async () => {
+            const snapshot = worldSnapshot.value;
+            if (worldBusy.value || !snapshot) return;
+            const request = new AbortController(), epoch = ++viewEpoch;
+            controller = request;
+            worldBusy.value = worldStoryPlanning.value = true;
+            worldStoryError.value = '';
+            try {
+                validateApi();
+                const plan = await Story().propose({ snapshot, apiConfig: apiConfig(), signal: request.signal });
+                const latest = await S.load(snapshot.sessionId, snapshot.branchId);
+                if (epoch !== viewEpoch || request.signal.aborted) return;
+                if (latest.revision !== snapshot.revision) throw new Error('剧情在拟稿期间发生变化，请重新拟稿');
+                worldStoryDraft.value = plan;
+            } catch (error) {
+                if (epoch === viewEpoch && error.name !== 'AbortError') worldStoryError.value = error.message;
+            } finally {
+                if (epoch === viewEpoch) { worldBusy.value = worldStoryPlanning.value = false; controller = null; }
+            }
+        };
+        const worldSaveStory = async (disable = false) => {
+            const snapshot = worldSnapshot.value;
+            if (worldBusy.value || !snapshot || worldRetryable.value.length) return;
+            worldBusy.value = true; worldStoryError.value = '';
+            const epoch = viewEpoch;
+            try {
+                const plan = disable ? null : Story().normalizePlan(worldStoryDraft.value, snapshot.definition, { requireActive: true });
+                const saved = await S.commit({ sessionId: snapshot.sessionId, branchId: snapshot.branchId, expectedRevision: snapshot.revision,
+                    idempotencyKey: M.id('story-arc'), events: [{ kind: 'story.arc_configured', actorId: snapshot.definition.playerActorId,
+                        source: { kind: 'player_author' }, access: { principals: [] }, payload: { plan } }] });
+                if (epoch === viewEpoch) { await accept(saved); if (!disable) worldStoryDraft.value = null; }
+            } catch (error) {
+                if (epoch === viewEpoch) worldStoryError.value = error.message;
+            } finally {
+                if (epoch === viewEpoch) worldBusy.value = false;
+            }
         };
         const worldRequestReply = () => worldUnansweredCount.value ? execute({ kind: 'wechat', conversationId: worldConversationId.value, replyOnly: true }) : undefined;
         const worldSummarizeMemories = async () => {
@@ -583,6 +645,8 @@
             worldInputKeydown, worldBeginRecordEdit, worldConfirmClear, worldSaveRecord, worldArchiveVersion,
             worldWechatHandoff, worldReturnToRp, worldOpenIncomingWechat });
         Object.assign(worldExports, { worldActivity, worldLastActivity, worldDisplayedActivity, worldActivitySeconds, worldActivityPhase, worldDraftOpening, worldEditOpening });
+        Object.assign(worldExports, { worldStory, worldStoryDemo, worldStoryDraft, worldStoryError, worldStoryPlanning,
+            worldContinueStory, worldStartStoryDraft, worldAddStoryBeat, worldProposeStory, worldSaveStory });
         Object.assign(__s, worldExports); __s.worldExports = worldExports;
         __s.worldUi = reactive(worldExports);
     };
