@@ -998,45 +998,75 @@ window.RPHubUtils = {
 
 // --- Application configuration ---
 (function () {
+    const apiProviderOptions = Object.freeze([
+        Object.freeze({ id: 'sta1n', name: 'STA1N API', apiUrl: 'https://cdn.sta1n.cn/v1', icon: 'https://img.cdn1.vip/i/6a11f4d96fa99_1779561689.webp' }),
+        Object.freeze({ id: 'deepseek', name: 'DeepSeek', apiUrl: 'https://api.deepseek.com/v1', icon: 'https://www.deepseek.com/favicon.ico' })
+    ]);
+    const customApiProviderOptions = Object.freeze([
+        Object.freeze({ id: 'custom', name: '自定义 1' }),
+        Object.freeze({ id: 'custom2', name: '自定义 2' }),
+        Object.freeze({ id: 'custom3', name: '自定义 3' })
+    ]);
+    const retiredProviders = [
+        { id: 'openrouter', apiUrl: 'https://openrouter.ai/api/v1', preferredSlot: 'custom2' },
+        { id: 'siliconflow', apiUrl: 'https://api.siliconflow.cn/v1', preferredSlot: 'custom3' }
+    ];
+    const text = value => typeof value === 'string' ? value : '';
+    const urlKey = url => text(url).trim().replace(/\/+$/, '').toLowerCase();
+    const getApiProviders = settings => [
+        ...apiProviderOptions,
+        ...customApiProviderOptions.map(option => ({ ...option, apiUrl: text(settings.customApiUrls?.[option.id]), icon: '' }))
+    ];
+    const normalizeApiProviderSettings = (saved = {}) => {
+        const defaultProvider = apiProviderOptions[0];
+        const customApiUrls = Object.fromEntries(customApiProviderOptions.map(({ id }, index) => [
+            id, text(saved.customApiUrls?.[id] ?? saved[index ? `customApiUrl${index + 1}` : 'customApiUrl'])
+        ]));
+        const apiProviderKeys = Object.fromEntries(getApiProviders({ customApiUrls }).map(({ id }) => [id, text(saved.apiProviderKeys?.[id])]));
+        const activeUrl = text(saved.apiUrl);
+        const activeKey = text(saved.apiKey);
+        const registered = [...apiProviderOptions, ...customApiProviderOptions, ...retiredProviders];
+        const active = registered.find(provider => provider.id === saved.apiProviderId)
+            || registered.find(provider => provider.apiUrl && urlKey(provider.apiUrl) === urlKey(activeUrl));
+        let apiProviderId = active?.id || (activeUrl ? 'custom' : defaultProvider.id);
+        // Populate the selected custom slot before migrating retired providers into empty slots.
+        if (Object.hasOwn(customApiUrls, apiProviderId)) customApiUrls[apiProviderId] ||= activeUrl;
+        if (Object.hasOwn(apiProviderKeys, apiProviderId)) apiProviderKeys[apiProviderId] ||= activeKey;
+        const retiredInOrder = [
+            ...retiredProviders.filter(provider => provider.id === apiProviderId),
+            ...retiredProviders.filter(provider => provider.id !== apiProviderId)
+        ];
+        for (const provider of retiredInOrder) {
+            const isActive = provider.id === apiProviderId;
+            const key = text(saved.apiProviderKeys?.[provider.id]) || (isActive ? activeKey : '');
+            if (!isActive && !key) continue;
+            const candidates = [provider.preferredSlot, ...customApiProviderOptions.map(option => option.id)];
+            const target = candidates.find(id => !customApiUrls[id] && !apiProviderKeys[id]);
+            if (!target) continue;
+            customApiUrls[target] = (isActive && activeUrl) || provider.apiUrl;
+            apiProviderKeys[target] = key;
+            if (isActive) apiProviderId = target;
+        }
+        const provider = getApiProviders({ customApiUrls }).find(option => option.id === apiProviderId) || defaultProvider;
+        return { apiProviderId: provider.id, apiProviderKeys, customApiUrls, apiUrl: provider.apiUrl, apiKey: apiProviderKeys[provider.id] };
+    };
+
     window.RPHubConfig = Object.freeze({
         systemRegexNames: Object.freeze(['NAI画图正则']),
         systemWorldInfoNames: Object.freeze(['自动生图']),
         imageGenBaseUrl: 'https://nai.sta1n.cn',
-        defaultApiProviderId: 'sta1n',
+        defaultApiProviderId: apiProviderOptions[0].id,
         defaultApiConfig: Object.freeze({
-            apiUrl: 'https://cdn.sta1n.cn/v1',
+            apiUrl: apiProviderOptions[0].apiUrl,
             apiKey: '',
             model: '',
             qualityModel: '',
             balancedModel: '',
             fastModel: ''
         }),
-        apiProviderOptions: Object.freeze([
-            Object.freeze({
-                id: 'sta1n',
-                name: 'STA1N API',
-                apiUrl: 'https://cdn.sta1n.cn/v1',
-                icon: 'https://img.cdn1.vip/i/6a11f4d96fa99_1779561689.webp'
-            }),
-            Object.freeze({
-                id: 'deepseek',
-                name: 'DeepSeek',
-                apiUrl: 'https://api.deepseek.com/v1',
-                icon: 'https://www.deepseek.com/favicon.ico'
-            }),
-            Object.freeze({
-                id: 'openrouter',
-                name: 'OpenRouter',
-                apiUrl: 'https://openrouter.ai/api/v1',
-                icon: 'https://openrouter.ai/favicon.ico'
-            }),
-            Object.freeze({
-                id: 'siliconflow',
-                name: 'SiliconFlow',
-                apiUrl: 'https://api.siliconflow.cn/v1',
-                icon: 'https://siliconflow.cn/favicon.ico'
-            })
-        ]),
+        apiProviderOptions,
+        getApiProviders,
+        normalizeApiProviderSettings,
         activeTools: window.RPHubBuiltinContent.activeTools,
         uiOptions: Object.freeze({
             popularModelFamilies: Object.freeze(['claude', 'gemini', 'deepseek', 'llama', 'glm', 'moonshot', 'grok']),

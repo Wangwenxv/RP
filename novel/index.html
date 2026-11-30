@@ -1204,12 +1204,7 @@
                 const apiProviders = ref([]);
                 const isSyncingRPHub = ref(false);
                 const showApiProviderSelect = ref(false);
-                const RPHUB_PROVIDER_DEFINITIONS = [
-                    { id: 'sta1n', name: 'STA1N API', apiUrl: 'https://cdn.sta1n.cn/v1', icon: 'https://img.cdn1.vip/i/6a11f4d96fa99_1779561689.webp' },
-                    { id: 'deepseek', name: 'DeepSeek', apiUrl: 'https://api.deepseek.com/v1', icon: 'https://www.deepseek.com/favicon.ico' },
-                    { id: 'openrouter', name: 'OpenRouter', apiUrl: 'https://openrouter.ai/api/v1', icon: 'https://openrouter.ai/favicon.ico' },
-                    { id: 'siliconflow', name: 'SiliconFlow', apiUrl: 'https://api.siliconflow.cn/v1', icon: 'https://siliconflow.cn/favicon.ico' }
-                ];
+                const { apiProviderOptions, getApiProviders, normalizeApiProviderSettings } = window.RPHubConfig;
 
                 const currentModelTarget = ref('model');
                 const modelTargets = [
@@ -2307,29 +2302,18 @@
                         try {
                             syncData = await requestRPHubSettingsFromParent();
                         } catch (_) {
-                            syncData = { settings: await readRPHubSettings() };
+                            const settings = normalizeApiProviderSettings(await readRPHubSettings());
+                            syncData = { settings, providers: getApiProviders(settings) };
                         }
                         const rphubSettings = syncData.settings;
-                        if (rphubSettings.apiProviderId === 'custom2') {
-                            rphubSettings.apiProviderId = 'custom';
-                            rphubSettings.customApiUrl = rphubSettings.customApiUrl2 || rphubSettings.apiUrl || '';
-                            rphubSettings.apiProviderKeys = { ...rphubSettings.apiProviderKeys,
-                                custom: rphubSettings.apiKey || rphubSettings.apiProviderKeys?.custom2 || '' };
-                        }
-                        const providerKeys = rphubSettings.apiProviderKeys && typeof rphubSettings.apiProviderKeys === 'object'
-                            ? rphubSettings.apiProviderKeys
-                            : {};
+                        const providerKeys = rphubSettings.apiProviderKeys || {};
                         const getProviderKey = id => providerKeys[id]
                             || (rphubSettings.apiProviderId === id ? rphubSettings.apiKey : '')
                             || '';
-                        const providerDefinitions = syncData.providers || [
-                            ...RPHUB_PROVIDER_DEFINITIONS,
-                            { id: 'custom', name: '自定义', apiUrl: rphubSettings.customApiUrl || '' }
-                        ];
-                        const providers = providerDefinitions.map(provider => ({
+                        const providers = syncData.providers.map(provider => ({
                             ...provider,
                             apiKey: getProviderKey(provider.id)
-                        })).filter(provider => provider.id !== 'custom'
+                        })).filter(provider => apiProviderOptions.some(option => option.id === provider.id)
                             || provider.apiUrl || provider.apiKey || rphubSettings.apiProviderId === provider.id);
 
                         apiProviders.value = providers;

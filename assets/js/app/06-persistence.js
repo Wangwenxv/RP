@@ -241,11 +241,6 @@
                             __s.settings[key] = savedSettings[key];
                         }
                     });
-                    if (!Object.prototype.hasOwnProperty.call(savedSettings, 'apiProviderId')) {
-                        const legacyProvider = __s.getApiProviderByUrl(savedSettings.apiUrl);
-                        __s.settings.apiProviderId = legacyProvider?.id || (savedSettings.apiUrl ? 'custom' : DEFAULT_API_PROVIDER_ID);
-                        if (!legacyProvider && savedSettings.apiUrl) __s.settings.customApiUrl = savedSettings.apiUrl;
-                    }
                     __s.normalizeApiProviderSettings(savedSettings);
                     __s.settings.wechatImageApi = window.RPHubImageGeneration.config(__s.settings);
                 } else {

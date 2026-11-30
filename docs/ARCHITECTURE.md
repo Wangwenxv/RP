@@ -92,6 +92,16 @@ index.html 与 app.js 的调用清单各加一行），return 里暴露模板需
   聊天与记忆有独立防抖保存（`scheduleChatHistorySave` 等）。
 - token 用量与存储统计由 `runtime-services.js` 的两个 composable 管理（`05-state-editing-export.js` 里接线）。
 
+### 4.1 主 API 提供商
+
+设置页的「API 提供商」可选 STA1N API、DeepSeek 和自定义 1–3。每个自定义槽位单独保存 API 地址和 Key。切换时先记录当前槽位的值，再载入目标槽位，沿用设置自动保存。IndexedDB 的 `settings.customApiUrls` 保存自定义地址，`settings.apiProviderKeys` 按提供商 ID 保存 Key。
+
+2026-11-30 移除 OpenRouter 和 SiliconFlow 内置选项，增加两格自定义。现有「自定义」延续为「自定义 1」，兼容旧的 `customApiUrl` 和 `customApiUrl2`。旧数据若曾填写被移除提供商的 Key，或仍将它选为当前提供商，会尝试迁入空槽位。当前选中的旧提供商先迁，OpenRouter 优先迁入自定义 2，SiliconFlow 优先迁入自定义 3。已有自定义配置优先保留，空槽位不足时跳过迁不下的配置。
+
+主应用通过 `app/02-state-settings.js` 将槽位同步给内嵌小说。小说直开时从 IndexedDB 读取，并使用同一套归一化逻辑。备份仍按原有「包含 API 与语音密钥」选项处理 Key。
+
+验证使用隔离 Chromium 和模拟接口，已覆盖设置页的五个选项、旧配置迁移、槽位独立编辑、自动保存与刷新，以及小说内嵌同步和直开读取后所用的地址与 Key。命令 `node --test tools/refactor/test-api-providers.cjs tools/refactor/test-full-backup.cjs` 的 10 项回归通过。
+
 ## 5. 一次对话生成的链路（速查）
 
 1. `sendMessage()`（`12-methods-chat-send.js`）处理输入、图片附件，推入用户消息；

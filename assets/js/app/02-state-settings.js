@@ -62,7 +62,7 @@
             apiKey: DEFAULT_API_CONFIG.apiKey,
             apiProviderId: DEFAULT_API_PROVIDER_ID,
             apiProviderKeys: {},
-            customApiUrl: '',
+            customApiUrls: {},
             model: DEFAULT_API_CONFIG.qualityModel,
             contextSize: MAX_CONTEXT_SIZE,
             temperature: 1.0,
@@ -175,112 +175,30 @@
         watch(() => settings.fontFamily, applyFontFamily, { immediate: true });
         const showApiProviderSelector = ref(false);
         __s.showApiProviderSelector = showApiProviderSelector;
-        const selectedApiProviderId = ref(DEFAULT_API_PROVIDER_ID);
-        __s.selectedApiProviderId = selectedApiProviderId;
-        const customApiProviderOption = {
-            id: 'custom',
-            name: '自定义',
-            apiUrl: '',
-            icon: ''
-        };
-        __s.customApiProviderOption = customApiProviderOption;
-        const customApiProviderOptions = [customApiProviderOption];
+        const { getApiProviders, normalizeApiProviderSettings } = window.RPHubConfig;
+        const customApiProviderOptions = computed(() => getApiProviders(settings).filter(option => Object.hasOwn(settings.customApiUrls, option.id)));
         __s.customApiProviderOptions = customApiProviderOptions;
-        const isCustomApiProviderId = (id) => id === 'custom';
-        __s.isCustomApiProviderId = isCustomApiProviderId;
-        const normalizeApiProviderUrl = (url) => String(url || '').replace(/\/+$/, '').toLowerCase();
-        __s.normalizeApiProviderUrl = normalizeApiProviderUrl;
-        const getApiProviderById = (id) => apiProviderOptions.find(provider => provider.id === id);
-        __s.getApiProviderById = getApiProviderById;
-        const getApiProviderByUrl = (url) => {
-            const currentUrl = normalizeApiProviderUrl(url);
-            return apiProviderOptions.find(provider => normalizeApiProviderUrl(provider.apiUrl) === currentUrl);
-        };
-        __s.getApiProviderByUrl = getApiProviderByUrl;
-        const syncCurrentApiKeyToProvider = () => {
-            const providerId = settings.apiProviderId || selectedApiProvider.value.id || DEFAULT_API_PROVIDER_ID;
-            if (!settings.apiProviderKeys || typeof settings.apiProviderKeys !== 'object' || Array.isArray(settings.apiProviderKeys)) {
-                settings.apiProviderKeys = {};
-            }
-            settings.apiProviderKeys[providerId] = settings.apiKey || '';
-            if (isCustomApiProviderId(providerId)) {
-                settings.customApiUrl = settings.apiUrl || '';
-            }
-        };
-        __s.syncCurrentApiKeyToProvider = syncCurrentApiKeyToProvider;
-        const normalizeApiProviderSettings = (savedSettings = settings) => {
-            if (!settings.apiProviderKeys || typeof settings.apiProviderKeys !== 'object' || Array.isArray(settings.apiProviderKeys)) {
-                settings.apiProviderKeys = {};
-            }
-            // 将旧的当前自定义2配置并入唯一的自定义入口。
-            if (settings.apiProviderId === 'custom2') {
-                settings.apiProviderId = 'custom';
-                settings.customApiUrl = savedSettings.customApiUrl2 || settings.apiUrl || '';
-                settings.apiProviderKeys.custom = settings.apiKey || settings.apiProviderKeys.custom2 || '';
-            }
-            delete settings.apiProviderKeys.custom2;
-            [...apiProviderOptions, ...customApiProviderOptions].forEach(provider => {
-                if (typeof settings.apiProviderKeys[provider.id] !== 'string') {
-                    settings.apiProviderKeys[provider.id] = '';
-                }
-            });
-
-            let provider = getApiProviderById(settings.apiProviderId);
-            if (!provider && !isCustomApiProviderId(settings.apiProviderId)) {
-                provider = getApiProviderByUrl(settings.apiUrl);
-                settings.apiProviderId = provider?.id || DEFAULT_API_PROVIDER_ID;
-            }
-            if (isCustomApiProviderId(settings.apiProviderId)) {
-                settings.customApiUrl = settings.customApiUrl || settings.apiUrl || '';
-                settings.apiUrl = settings.customApiUrl;
-            } else {
-                provider = getApiProviderById(settings.apiProviderId) || getApiProviderById(DEFAULT_API_PROVIDER_ID);
-                settings.apiProviderId = provider.id;
-                settings.apiUrl = provider.apiUrl;
-            }
-
-            selectedApiProviderId.value = settings.apiProviderId;
-            if (settings.apiKey && !settings.apiProviderKeys[settings.apiProviderId]) {
-                settings.apiProviderKeys[settings.apiProviderId] = settings.apiKey;
-            }
-            settings.apiKey = settings.apiProviderKeys[settings.apiProviderId] || '';
-        };
-        __s.normalizeApiProviderSettings = normalizeApiProviderSettings;
-        const selectedApiProvider = computed(() => {
-            if (isCustomApiProviderId(settings.apiProviderId) || isCustomApiProviderId(selectedApiProviderId.value)) return customApiProviderOption;
-            const selectedProvider = getApiProviderById(settings.apiProviderId) || getApiProviderById(selectedApiProviderId.value);
-            if (selectedProvider) return selectedProvider;
-            return getApiProviderByUrl(settings.apiUrl) || customApiProviderOption;
-        });
+        const selectedApiProvider = computed(() => getApiProviders(settings).find(option => option.id === settings.apiProviderId)
+            || apiProviderOptions[0]);
         __s.selectedApiProvider = selectedApiProvider;
-        const isCustomApiProvider = computed(() => isCustomApiProviderId(selectedApiProvider.value.id));
+        const isCustomApiProvider = computed(() => Object.hasOwn(settings.customApiUrls, selectedApiProvider.value.id));
         __s.isCustomApiProvider = isCustomApiProvider;
-        const selectApiProvider = (provider) => {
-            syncCurrentApiKeyToProvider();
-            selectedApiProviderId.value = provider.id;
+        const syncCurrentApiProvider = () => {
+            const id = settings.apiProviderId;
+            settings.apiProviderKeys[id] = settings.apiKey || '';
+            if (Object.hasOwn(settings.customApiUrls, id)) settings.customApiUrls[id] = settings.apiUrl || '';
+        };
+        const selectApiProvider = provider => {
+            syncCurrentApiProvider();
             settings.apiProviderId = provider.id;
-            settings.apiUrl = isCustomApiProviderId(provider.id)
-                ? settings.customApiUrl || ''
-                : provider.apiUrl;
+            settings.apiUrl = settings.customApiUrls[provider.id] ?? provider.apiUrl;
             settings.apiKey = settings.apiProviderKeys[provider.id] || '';
             showApiProviderSelector.value = false;
         };
         __s.selectApiProvider = selectApiProvider;
-        normalizeApiProviderSettings();
-        watch(() => settings.apiKey, (newKey) => {
-            if (!settings.apiProviderKeys || typeof settings.apiProviderKeys !== 'object' || Array.isArray(settings.apiProviderKeys)) {
-                settings.apiProviderKeys = {};
-            }
-            const providerId = settings.apiProviderId || selectedApiProvider.value.id || DEFAULT_API_PROVIDER_ID;
-            if (settings.apiProviderKeys[providerId] !== (newKey || '')) {
-                settings.apiProviderKeys[providerId] = newKey || '';
-            }
-        });
-        watch(() => settings.apiUrl, (newUrl) => {
-            if (isCustomApiProviderId(settings.apiProviderId)) {
-                settings.customApiUrl = newUrl || '';
-            }
-        });
+        __s.normalizeApiProviderSettings = saved => Object.assign(settings, normalizeApiProviderSettings(saved));
+        __s.normalizeApiProviderSettings();
+        watch(() => [settings.apiUrl, settings.apiKey], syncCurrentApiProvider);
         const syncSettingsToGenerator = () => {
             const iframe = document.querySelector('iframe[src*="character"]');
             if (iframe && iframe.contentWindow) {
@@ -376,25 +294,16 @@
                 const iframe = document.querySelector('iframe[src*="novel/index.html"]');
                 if (event.source !== iframe?.contentWindow) return;
 
-                const providers = [
-                    ...apiProviderOptions.map(({ id, name, apiUrl, icon }) => ({ id, name, apiUrl, icon })),
-                    ...customApiProviderOptions.map(({ id, name }) => ({
-                        id,
-                        name,
-                        apiUrl: settings.customApiUrl || '',
-                        icon: ''
-                    }))
-                ];
+                syncCurrentApiProvider();
                 event.source.postMessage({
                     type: 'RPHUB_API_SETTINGS',
                     requestId: event.data.requestId,
                     settings: {
                         apiProviderId: settings.apiProviderId,
-                        apiProviderKeys: JSON.parse(JSON.stringify(settings.apiProviderKeys || {})),
-                        apiKey: settings.apiKey,
-                        customApiUrl: settings.customApiUrl
+                        apiProviderKeys: { ...settings.apiProviderKeys },
+                        apiKey: settings.apiKey
                     },
-                    providers
+                    providers: getApiProviders(settings)
                 }, '*');
             }
         });

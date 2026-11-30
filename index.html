@@ -1751,7 +1751,7 @@
                                             </button>
                                             <button v-for="provider in customApiProviderOptions" :key="provider.id"
                                                 type="button" @click="selectApiProvider(provider)"
-                                                :class="['w-full mt-2 px-3 py-2.5 border-t border-gray-100 rounded-lg flex items-center text-left transition-all', selectedApiProvider.id === provider.id ? 'bg-primary-50 text-primary-700' : 'hover:bg-gray-50 text-gray-700']">
+                                                :class="['w-full px-3 py-2.5 rounded-lg flex items-center text-left transition-all', selectedApiProvider.id === provider.id ? 'bg-primary-50 text-primary-700' : 'hover:bg-gray-50 text-gray-700']">
                                                 <span
                                                     class="w-8 h-8 rounded-lg bg-white border border-gray-100 shadow-sm flex items-center justify-center mr-3 shrink-0">
                                                     <svg class="w-5 h-5 text-gray-500" fill="none"
@@ -1764,7 +1764,7 @@
                                                 </span>
                                                 <span class="min-w-0 flex-1">
                                                     <span class="block text-sm font-bold truncate">{{ provider.name }}</span>
-                                                    <span class="block text-xs text-gray-400 truncate">手动输入 API 地址</span>
+                                                    <span class="block text-xs text-gray-400 truncate">{{ provider.apiUrl || '手动输入 API 地址' }}</span>
                                                 </span>
                                                 <svg v-if="selectedApiProvider.id === provider.id"
                                                     class="w-4 h-4 ml-2 text-primary-600 shrink-0" fill="none"
