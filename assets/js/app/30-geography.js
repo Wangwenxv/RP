@@ -15,10 +15,14 @@
             const timeline = __s.getLoadedWechatScopeId?.() === __s.getCurrentStoryBranchScopeId() ? __s.wechatTimeline.value || [] : [];
             // RP history is authoritative after edits/deletes; only WeChat originals join it.
             // RP messages have no timestamps. Use verified mirror IDs/indices as anchors.
-            const slots = new Map(); let anchor = -1;
+            const slots = new Map(), indexes = new Map();
+            history.forEach((message, index) => {
+                if (message?.id && !indexes.has(message.id)) indexes.set(message.id, index);
+            });
+            let anchor = -1;
             for (const item of timeline) {
                 if (item.channel === 'rp') {
-                    const idIndex = item.rpMsgId ? history.findIndex(m => m.id === item.rpMsgId) : -1;
+                    const idIndex = indexes.get(item.rpMsgId) ?? -1;
                     if (idIndex >= 0) anchor = idIndex;
                     else if (!item.rpMsgId && Number.isInteger(item.rpIndex) && history[item.rpIndex]?.content === item.content) anchor = item.rpIndex;
                 } else if (item.channel === 'wechat') {
@@ -33,6 +37,9 @@
         const actorBindings = () => ({ ...binding()?.bindings,
             user: { ...binding()?.bindings?.user, name: __s.user?.name || binding()?.bindings?.user?.name },
             character: { ...binding()?.bindings?.character, name: __s.currentCharacter.value?.name || binding()?.bindings?.character?.name } });
+        __s.getStoryAdvisorTimeline = () => evidence().filter(Boolean).map(message => message.channel === 'wechat' ? message : {
+            channel: 'rp', content: message.content
+        });
         const state = data => G.project(data, evidence(), actorBindings());
         const appends = new WeakMap();
         __s.preserveRpPositionDuringAppend = message => {
@@ -46,6 +53,70 @@
         };
         __s.getChatGeographyWorld = world;
         __s.getChatGeographyState = () => { const data = world(); return data ? G.briefState(state(data), data) : null; };
+        __s.buildStoryAdvisorGeography = ({ focus, recentText, storyClock }) => {
+            const data = world();
+            if (!data) return undefined;
+            const locations = G.briefState(state(data), data);
+            const actors = ['user', 'character'];
+            const homes = Object.fromEntries(actors.map(actor => [actor, binding()?.bindings?.[actor]?.home]));
+            const byId = new Map(data.places.map(place => [place.id, place]));
+            const findPlaces = (text, limit) => G.search(data, text, { limit, metadataOnly: true }).results.map(place => place.id);
+            const focusPlaces = findPlaces(focus, 4);
+            const recentPlaces = findPlaces(recentText, 5);
+            const gates = data.places.filter(place => place.kind === 'gate').slice(0, 8);
+            const relevantIds = [...new Set([...actors.flatMap(actor => [locations[actor].placeId, locations[actor].destinationId, homes[actor]]),
+                ...focusPlaces, ...recentPlaces, ...(data.landmarks || [])])].filter(id => byId.has(id));
+
+            const ruleGroups = new Map();
+            const orderedPlaces = new Set([...gates, ...relevantIds.map(id => byId.get(id)), ...data.places]);
+            for (const place of orderedPlaces) {
+                const access = place.access || {};
+                const rule = Object.fromEntries(['open', 'close', 'restriction', 'note']
+                    .filter(key => typeof access[key] === 'string' && access[key].trim())
+                    .map(key => [key, access[key].trim().slice(0, 240)]));
+                if (Array.isArray(access.sessions) && access.sessions.length) {
+                    rule.sessions = access.sessions.filter(value => typeof value === 'string').slice(0, 8).map(value => value.slice(0, 60));
+                }
+                if (!Object.keys(rule).length) continue;
+                const key = JSON.stringify(rule);
+                if (!ruleGroups.has(key)) ruleGroups.set(key, { places: [], ...rule });
+                const group = ruleGroups.get(key);
+                if (group.places.length < 20) group.places.push(place.name.slice(0, 80));
+            }
+            const accessRules = [...ruleGroups.values()].sort((a, b) =>
+                Number(!!(b.open || b.close || b.restriction || b.sessions?.length))
+                - Number(!!(a.open || a.close || a.restriction || a.sessions?.length))).slice(0, 16);
+
+            const time = storyClock.established ? window.RPHubWeChatTime.format(storyClock.time).slice(-5) : undefined;
+            const routes = actors.flatMap((actor, index) => {
+                const location = locations[actor];
+                if (location.status !== 'last_confirmed') return [];
+                const from = location.placeId;
+                const other = locations[actors[1 - index]].placeId;
+                const targets = [...new Set([homes[actor], other, ...focusPlaces, ...recentPlaces])]
+                    .filter(id => id !== from && byId.has(id)).slice(0, 4);
+                return targets.map(to => ({
+                    actor, from: byId.get(from).name, to: byId.get(to).name,
+                    ...Object.fromEntries(['walk', 'bike'].map(mode => {
+                        const route = G.route(data, from, to, { mode, time });
+                        return [mode, route.status === 'ok' ? { minutes: route.duration.rangeMinutes, arrival: route.arrival,
+                            warnings: route.warnings.slice(-4).map(text => text.slice(0, 160)) } : { status: route.status }];
+                    }))
+                }));
+            });
+            const describePlace = place => ({ name: place.name, function: String(place.function || '').slice(0, 100),
+                scene: String(place.scene || '').slice(0, 240) });
+            return {
+                name: data.name || data.id,
+                culture: (data.culture || []).slice(0, 6).map(text => String(text).slice(0, 200)),
+                locations,
+                homes: Object.fromEntries(actors.filter(actor => byId.has(homes[actor])).map(actor => [actor, byId.get(homes[actor]).name])),
+                entrances: gates.map(describePlace),
+                places: relevantIds.filter(id => byId.get(id).kind !== 'gate').slice(0, 10).map(id => describePlace(byId.get(id))),
+                accessRules,
+                routes
+            };
+        };
         __s.buildCharacterPositionPrompt = (channel = 'rp') => {
             const data = world(); if (!data) return '';
             const own = state(data).character;

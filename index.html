@@ -205,7 +205,8 @@
 
             <!-- Chat View -->
             <world-session-view v-if="currentView === 'world'" :hub="worldUi" :characters="characters" :maps="geographyMapOptions" @navigate="toggleNavigation" @open-map="openChatMap"></world-session-view>
-            <div v-show="currentView === 'chat'" class="chat-view-root flex flex-col h-full relative">
+            <div v-show="currentView === 'chat'" class="chat-view-root flex flex-col h-full relative"
+                :class="{ 'has-story-advisor': storyAdvisorOpen && !showChatMap }">
 
                 <!-- Character Background Layer -->
                 <div v-if="settings.useCharacterBackground && currentCharacter && currentCharacter?.avatar"
@@ -401,7 +402,7 @@
                 <!-- Chat Messages -->
                 <div ref="chatContainer" @click="showChatModelSelector = false"
                     @scroll="handleChatScroll(); leaveRpChatImage()"
-                    class="flex-1 overflow-y-auto overflow-x-hidden px-2 pt-14 md:pt-16 pb-52 md:pb-60 relative z-0 space-y-12 md:space-y-14 transition-all duration-500"
+                    class="rp-chat-scroll flex-1 overflow-y-auto overflow-x-hidden px-2 pt-14 md:pt-16 pb-52 md:pb-60 relative z-0 space-y-12 md:space-y-14 transition-all duration-500"
                     :class="!settings.useCharacterBackground || !currentCharacter || !currentCharacter?.avatar ? 'bg-gray-50' : ''">
                     <div v-if="!currentCharacter"
                         class="flex flex-col items-center justify-center h-full text-gray-500">
@@ -911,9 +912,9 @@
                             </div>
 
                             <!-- Right controls: Model switcher -->
-                            <div class="flex items-center gap-1.5">
+                            <div class="flex min-w-0 items-center gap-1.5">
                                 <!-- 聊天模型下拉：直接选用接口拉取的模型，不用再逐个改固定槽位 -->
-                                <div class="relative chat-model-menu-container">
+                                <div class="relative min-w-0 max-w-[7.5rem] sm:max-w-[10rem] md:max-w-[13rem] chat-model-menu-container">
                                     <transition enter-active-class="transition-all duration-150 ease-out"
                                         enter-from-class="opacity-0 translate-y-2 scale-95"
                                         enter-to-class="opacity-100 translate-y-0 scale-100"
@@ -988,7 +989,7 @@
                                         </div>
                                     </transition>
                                     <button type="button" @click.stop="toggleChatModelMenu()"
-                                        class="flex h-8 max-w-[7.5rem] items-center gap-1 rounded-full border border-gray-200 bg-white px-2.5 text-gray-600 shadow-sm transition-all hover:bg-gray-50 hover:text-gray-800 active:scale-95 sm:max-w-[10rem] md:max-w-[13rem]"
+                                        class="flex h-8 w-full items-center gap-1 rounded-full border border-gray-200 bg-white px-2.5 text-gray-600 shadow-sm transition-all hover:bg-gray-50 hover:text-gray-800 active:scale-95"
                                         title="当前聊天模型" aria-label="当前聊天模型" aria-haspopup="dialog"
                                         aria-controls="chat-model-menu" :aria-expanded="showChatModelMenu">
                                         <span class="min-w-0 truncate text-[11px] font-semibold">{{ settings.model || '选择模型' }}</span>
@@ -1144,7 +1145,7 @@
 
                                     <!-- Current Model Toggle Button -->
                                     <button @click.stop="showChatModelSelector = !showChatModelSelector; showChatModelMenu = false"
-                                        class="w-8 h-8 rounded-full transition-all duration-300 flex items-center justify-center bg-white text-gray-500 hover:text-gray-700 hover:bg-gray-50 border border-gray-200 shadow-sm active:scale-95"
+                                        class="w-8 h-8 shrink-0 rounded-full transition-all duration-300 flex items-center justify-center bg-white text-gray-500 hover:text-gray-700 hover:bg-gray-50 border border-gray-200 shadow-sm active:scale-95"
                                         title="快捷面板" aria-label="快捷面板" aria-controls="chat-quick-panel" :aria-expanded="showChatModelSelector">
                                         <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"
                                             aria-hidden="true">
@@ -1194,6 +1195,108 @@
                     </div>
                 </div>
 
+                <button v-if="storyAdvisorAvailable && !storyAdvisorOpen" ref="storyAdvisorLauncher"
+                    type="button" class="story-advisor-launcher" title="剧情助手" aria-label="剧情助手"
+                    aria-haspopup="dialog" :disabled="storyAdvisorBlocked" @click="openStoryAdvisor">
+                    <span class="story-advisor-mark" aria-hidden="true">✦</span>
+                </button>
+                <section v-if="storyAdvisorOpen" id="story-advisor-panel" role="dialog" aria-labelledby="story-advisor-title"
+                    class="story-advisor-panel" @keydown.esc.stop="storyAdvisorPicker ? toggleStoryAdvisorPicker() : closeStoryAdvisor(true)">
+                    <header class="story-advisor-header">
+                        <span class="story-advisor-mark" aria-hidden="true">✦</span>
+                        <div class="story-advisor-heading">
+                            <h2 id="story-advisor-title">剧情助手</h2>
+                            <p>{{ currentCharacter?.name }} · {{ currentStoryBranch?.name || '主线' }}</p>
+                        </div>
+                        <button type="button" class="story-advisor-control" :aria-expanded="storyAdvisorPicker"
+                            @click="toggleStoryAdvisorPicker">{{ storyAdvisorPicker ? '返回对话' : '本轮素材' }}</button>
+                        <button type="button" class="story-advisor-control"
+                            :disabled="!storyAdvisor.turns.length && !storyAdvisor.focus && !storyAdvisor.assumptions && !storyAdvisor.selected.length && !storyAdvisor.busy"
+                            @click="newStoryAdvisorSession">新会话</button>
+                        <button ref="storyAdvisorCloseButton" type="button" class="story-advisor-control story-advisor-close"
+                            aria-label="收起剧情助手" title="收起" @click="closeStoryAdvisor(true)">×</button>
+                    </header>
+                    <div v-if="storyAdvisorPicker" class="story-advisor-materials">
+                        <fieldset :disabled="storyAdvisor.busy">
+                            <legend>自动读取</legend>
+                            <div class="story-advisor-switches">
+                                <label v-for="source in storyAdvisorSources" :key="source.id">
+                                    <input v-model="storyAdvisor.sources[source.id]" type="checkbox"> {{ source.label }}
+                                </label>
+                            </div>
+                        </fieldset>
+                        <fieldset :disabled="storyAdvisor.busy">
+                            <legend>手动选择 · {{ storyAdvisorSelected.length }}/{{ storyAdvisorSourceLimit }}</legend>
+                            <div class="story-advisor-switches">
+                                <button v-for="tab in [{id:'worldInfo', label:'世界书 / NPC'}, {id:'rp',label:'RP 原文'}, {id:'wechat',label:'微信记录'}]"
+                                    :key="tab.id" type="button" class="story-advisor-control" :aria-pressed="storyAdvisorSourceTab === tab.id"
+                                    @click="setStoryAdvisorSourceTab(tab.id)">{{ tab.label }}</button>
+                            </div>
+                            <input v-model="storyAdvisorSearch" type="search" class="story-advisor-input" aria-label="搜索可选素材" placeholder="搜索名称或原文中的关键词">
+                            <div v-if="storyAdvisorSelected.length" class="story-advisor-switches story-advisor-picked" aria-label="已选素材">
+                                <button v-for="item in storyAdvisorSelected" :key="item.id" type="button" class="story-advisor-control"
+                                    :title="'移除 ' + item.label" @click="toggleStoryAdvisorSource(item.id)">{{ item.label }} ×</button>
+                            </div>
+                            <p v-if="!storyAdvisorOptions.length" class="story-advisor-muted">没有符合条件的素材。</p>
+                            <label v-for="item in storyAdvisorOptions" :key="item.id" class="story-advisor-option">
+                                <input type="checkbox" :checked="storyAdvisor.selected.includes(item.id)"
+                                    :disabled="!storyAdvisor.selected.includes(item.id) && storyAdvisor.selected.length >= storyAdvisorSourceLimit"
+                                    @change="toggleStoryAdvisorSource(item.id)">
+                                <span><strong>{{ item.label }}</strong><small v-if="item.scopeLabel">{{ item.scopeLabel }}</small><span>{{ item.text }}</span></span>
+                            </label>
+                        </fieldset>
+                        <label class="story-advisor-premise">本轮假设
+                            <textarea v-model="storyAdvisor.assumptions" :disabled="storyAdvisor.busy" maxlength="2000" rows="3"
+                                class="story-advisor-input" placeholder="例如：假设上一场的邀约改到明天。"></textarea>
+                        </label>
+                    </div>
+                    <div v-else ref="storyAdvisorScroll" class="story-advisor-thread" aria-label="导演对话" role="log">
+                        <div v-if="!storyAdvisor.turns.length" class="story-advisor-empty">
+                            <span class="story-advisor-mark" aria-hidden="true">✦</span>
+                            <h3>接下来，怎么演？</h3>
+                            <p>梳理当前分支的线索，也可以围绕一个人物或假设继续推演。</p>
+                            <div class="story-advisor-switches">
+                                <button type="button" class="story-advisor-control" :disabled="storyAdvisorBlocked"
+                                    @click="storyAdvisor.focus = ''; runStoryAdvisor()">梳理当前局面</button>
+                                <button type="button" class="story-advisor-control" :disabled="storyAdvisorBlocked"
+                                    @click="storyAdvisor.focus = '哪些已知 NPC 可以自然参与下一幕？'; runStoryAdvisor()">看看有哪些 NPC 能参与</button>
+                            </div>
+                        </div>
+                        <article v-for="turn in storyAdvisor.turns" :key="turn.id" class="story-advisor-turn">
+                            <div class="story-advisor-question">
+                                <p>{{ turn.focus }}</p>
+                                <p v-if="turn.assumptions" class="story-advisor-muted">本轮假设 · {{ turn.assumptions }}</p>
+                            </div>
+                            <div class="story-advisor-answer">
+                                <p>{{ turn.advice.situation }}</p>
+                                <ul v-if="turn.advice.directions.length" class="story-advisor-directions">
+                                    <li v-for="(direction, index) in turn.advice.directions" :key="index">
+                                        <h4>{{ direction.title }}</h4>
+                                        <p>{{ direction.next }}</p>
+                                        <p class="story-advisor-muted">剧情依据 · {{ direction.basis }}</p>
+                                        <p class="story-advisor-muted">留给你的选择 · {{ direction.choice }}</p>
+                                    </li>
+                                </ul>
+                            </div>
+                        </article>
+                    </div>
+                    <form class="story-advisor-composer" @submit.prevent="runStoryAdvisor">
+                        <p v-if="storyAdvisor.error" class="story-advisor-error" role="alert">{{ storyAdvisor.error }}</p>
+                        <p v-else-if="storyAdvisor.notice" class="story-advisor-muted" role="status">{{ storyAdvisor.notice }}</p>
+                        <p v-else-if="storyAdvisor.busy" class="story-advisor-muted" role="status">正在根据当前素材分析…</p>
+                        <label class="sr-only" for="story-advisor-focus">问剧情助手</label>
+                        <textarea id="story-advisor-focus" v-model="storyAdvisor.focus" :disabled="storyAdvisor.busy" maxlength="1200" rows="2"
+                            class="story-advisor-input" :placeholder="storyAdvisor.turns.length ? '追问一条走向，或讨论新的剧情…' : '问问剧情接下来可以怎么走…'"
+                            @keydown.enter.exact="if (!$event.isComposing) { $event.preventDefault(); runStoryAdvisor() }"></textarea>
+                        <div class="story-advisor-composer-actions">
+                            <span class="story-advisor-muted">{{ [storyAdvisorSelected.length ? '已选 ' + storyAdvisorSelected.length + ' 条素材' : '', storyAdvisor.assumptions ? '已加本轮假设' : ''].filter(Boolean).join(' · ') }}</span>
+                            <button v-if="storyAdvisor.busy" type="button" class="story-advisor-control" @click="stopStoryAdvisor">停止</button>
+                            <button v-else type="submit" class="story-advisor-send bg-primary-600" :disabled="storyAdvisorBlocked">
+                                {{ storyAdvisor.focus.trim() ? '发送' : '分析当前剧情' }}
+                            </button>
+                        </div>
+                    </form>
+                </section>
             </div>
 
             <!-- Characters Management -->
@@ -3253,7 +3356,7 @@
                 <section class="wx-modal wx-time-modal" role="dialog" aria-modal="true" aria-labelledby="wx-time-title">
                     <div class="wx-drawer-head"><h2 id="wx-time-title">选择发送时间</h2><button class="wx-icon-btn" @click="showWechatTimePicker = false" aria-label="关闭时间选择">×</button></div>
                     <div class="wx-drawer-body">
-                        <p class="wx-hint">下一次发送使用这个剧情时间。连续发送默认沿用上一条时间。</p>
+                        <p class="wx-hint">自选时间只用于下一次发送。自动计时会估算反应和打字用时。</p>
                         <label class="wx-field"><span>日期与时间</span><input id="wechat-send-time" type="datetime-local" step="1" v-model="wechatTimeDraft" :min="wechatClock.established ? wechatClockLabel.replace(' ', 'T') : undefined" aria-label="剧情发送日期时间" @keydown.enter.prevent="applyWechatSendTime"></label>
                         <div class="wx-time-tags-heading"><span>快捷时间</span><button class="wx-time-button" @click="toggleWechatTimeTagManager" :aria-pressed="wechatTimeTagsManaging" :disabled="!wechatTimeTagsLoaded || wechatTimeTagsSaving">{{ wechatTimeTagsManaging ? '完成管理' : '管理标签' }}</button></div>
                         <div class="wx-time-presets">
@@ -3273,8 +3376,7 @@
                         </div>
                         <p v-if="wechatTimeTagError" class="wx-time-error" role="alert">{{ wechatTimeTagError }}</p>
                         <p v-if="wechatTimeError" class="wx-time-error" role="alert">{{ wechatTimeError }}</p>
-                        <p class="wx-hint">当前：{{ wechatClockLabel }}。时间会在消息发送后推进；角色回复也可能按人设稍晚发出。</p>
-                        <div class="wx-time-actions"><button class="wx-ghost" @click="resetWechatSendTime">沿用当前时间</button><button class="wx-primary" @click="applyWechatSendTime" :disabled="isWechatGenerating">使用这个时间</button></div>
+                        <div class="wx-time-actions"><button class="wx-ghost" @click="resetWechatSendTime">恢复自动计时</button><button class="wx-primary" @click="applyWechatSendTime" :disabled="isWechatGenerating">使用这个时间</button></div>
                     </div>
                 </section>
             </div>
@@ -3624,6 +3726,7 @@
         document.write('<script src="assets/js/app/34-history-retrieval.js?v=' + new Date().getTime() + '"><\/script>');
         document.write('<script src="assets/js/app/35-world-session.js?v=' + new Date().getTime() + '"><\/script>');
         document.write('<script src="assets/js/app/36-chat-map.js?v=' + new Date().getTime() + '"><\/script>');
+        document.write('<script src="assets/js/app/37-story-advisor.js?v=' + new Date().getTime() + '"><\/script>');
         document.write('<script src="assets/js/app.js?v=' + new Date().getTime() + '"><\/script>');
     </script>
 </body>

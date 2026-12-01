@@ -1811,7 +1811,7 @@ test('图片资源准备与任务重试保留模型发送时间，不按请求�
   ] }) }));
   retry.s.wechatTimeDraft.value = '2023-08-01T18:00'; retry.s.applyWechatSendTime();
   await retry.send('看看照片');
-  assert.equal(retry.s.wechatClockLabel.value, '2023-08-01 18:00', '准备失败不能提前跳时');
+  assert.equal(retry.s.wechatClockLabel.value, '2023-08-01 18:00:00', '准备失败不能提前跳时');
   const task = retry.s.wechatMediaTasks.value[0];
   assert.equal(task.messages[0].storyAt, T.parse('2023-08-01 19:00'));
   retry.images.set('later-found', { id: 'later-found', caption: '晚饭照片' });

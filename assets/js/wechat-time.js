@@ -1,6 +1,6 @@
 /** 剧情钟：UTC 字段只用于编码虚构日历，storyAt 不代表现实世界的 UTC 时刻。 */
 (function () {
-    const STEP = 0; // 连发与即时回复沿用同一剧情时刻。
+    const LAST_TIME = 253402300799999;
     const pad = value => String(value).padStart(2, '0');
     function parse(value) {
         if (typeof value !== 'string') return null;
@@ -16,7 +16,8 @@
         return date.getTime();
     }
     const valid = value => typeof value === 'number' && Number.isFinite(value)
-        && value >= -62135596800000 && value <= 253402300799999;
+        && value >= -62135596800000 && value <= LAST_TIME;
+    const sameMinute = (a, b) => valid(a) && valid(b) && Math.floor(a / 60000) === Math.floor(b / 60000);
     function format(value, seconds = false) {
         if (!valid(value)) return '';
         const date = new Date(value);
@@ -88,12 +89,29 @@
         if (typeof item.delayMinutes === 'number' && Number.isFinite(item.delayMinutes) && item.delayMinutes >= 0) result.delayMinutes = item.delayMinutes;
         return result;
     }
-    function resolve(message, previous) {
-        const absolute = parse(message.sendAt);
-        const delayed = typeof message.delayMinutes === 'number' && Number.isFinite(message.delayMinutes) && message.delayMinutes >= 0
-            ? previous + message.delayMinutes * 60000 : null;
-        const requested = valid(message.storyAt) ? message.storyAt : absolute ?? delayed;
-        return valid(requested) && requested >= previous ? requested : previous + STEP;
+    function composeSeconds(message) {
+        if (message.type === 'sticker') return 1;
+        if (['image', 'image_request', 'document'].includes(message.type)) return 3;
+        const characters = [...String(message.content || '').replace(/\s/g, '')].length;
+        if (message.type === 'voice' || message.type === 'voice_request') {
+            const duration = Number.isFinite(message.voice?.duration) && message.voice.duration > 0
+                ? message.voice.duration : characters / 5;
+            return 1 + Math.max(1, Math.ceil(duration));
+        }
+        return 1 + Math.max(1, Math.ceil(characters / 4));
+    }
+    function resolve(message, previous, previousRole) {
+        if (valid(message.storyAt)) {
+            if (message.storyAt > previous) return message.storyAt;
+        } else {
+            const delay = typeof message.delayMinutes === 'number' && message.delayMinutes > 0
+                ? previous + Math.ceil(message.delayMinutes * 60) * 1000 : null;
+            const requested = parse(message.sendAt) ?? delay;
+            if (valid(requested) && requested > previous) return requested;
+        }
+        if (!previousRole) return previous;
+        const reaction = previousRole === (message.role || 'assistant') ? 0 : 2;
+        return Math.min(LAST_TIME, previous + (reaction + composeSeconds(message)) * 1000);
     }
     // 星期标签：虚构日历同样按格里历编码，年月日齐全就能推星期，不读系统时钟。
     const weekday = value => valid(value) ? `周${'日一二三四五六'[new Date(value).getUTCDay()]}` : '';
@@ -104,18 +122,21 @@
         return `${days ? days + '天' : ''}${hours ? hours + '小时' : ''}${rest ? rest + '分钟' : ''}`;
     }
     function annotate(content, time, clock) {
-        if (!valid(time) || clock.time === time) return content;
-        const gap = valid(clock.time) && time > clock.time ? `｜距上一条 ${elapsed(time - clock.time)}` : '';
+        if (!valid(time)) return content;
+        const previous = valid(clock.time) ? clock.lastTime : null;
+        clock.lastTime = time;
+        if (sameMinute(time, clock.time)) return content;
+        const gap = valid(previous) && time > previous ? `｜距上一条 ${elapsed(time - previous)}` : '';
         const header = `【发送时间：${format(time, true)}${gap}】`;
         clock.time = time;
         return Array.isArray(content) ? [{ type: 'text', text: header }, ...content] : `${header}\n${content}`;
     }
     const RULE = `【剧情时间与发送时间】
-微信使用玩家设定的剧情钟。一个【发送时间】标记适用于其后连续的消息，直到下一个时间标记；连续发送默认视为同一时刻，合并文本只在开头标一次时间。现实日期、网络请求耗时和打字动画不推进剧情。
+微信使用玩家设定的剧情钟。一个【发送时间】标记表示其后一组短时间内连续发生的消息的起点。系统按换人反应、消息长度和类型估算发送间隔。现实日期、网络请求耗时和打字动画不推进剧情。
 根据消息间实际的剧情间隔，结合人设、处境和上次沉默原因，判断人物这段时间可能在做什么、情绪是否变化；不要把一小时后的联系当成紧接着的追问，也不要仅因时间过去就编造获救、手机归还或已经完成的重大事件。
-每条 messages 元素可选带 sendAt（完整公历日期时间，例 "2023-08-01 19:00:00"）或 delayMinutes（相对上一条实际发送消息的剧情分钟数，例 60）。第一个回复以当前剧情钟为基准，后续回复以本轮上一条为基准；二者同时出现时 sendAt 优先。不指定则紧接上一条，不能倒退时间。
+每条 messages 元素可选带 sendAt（完整公历日期时间，例 "2023-08-01 19:00:00"）或 delayMinutes（相对上一条实际发送消息的剧情分钟数，例 60）。第一个回复以当前剧情钟为基准，后续回复以本轮上一条为基准；二者同时出现时 sendAt 优先。未指定未来时间时采用自动估算的间隔。
 愿意回复但会先冷静一小时，可输出 {"messages":[{"type":"text","content":"刚才有点生气","delayMinutes":60}]}；连续短回复不用逐条设时间。按人物和场景选择，别每轮无故跳时。
 发送时间代表该条实际发出时的处境。无法安全通信且没有恢复条件时仍按空回协议处理，不得用未来时间捏造解除限制。messages:[] 不推进剧情钟。
 时间字段是内部发送元数据，不要写入气泡正文。程序直接推进剧情并展示消息，不要求玩家在现实中等待。`;
-    window.RPHubWeChatTime = Object.freeze({ STEP, parse, valid, format, legacyTime, itemTime, rpTime, anchor, metadata, resolve, elapsed, weekday, annotate, RULE });
+    window.RPHubWeChatTime = Object.freeze({ parse, valid, sameMinute, format, legacyTime, itemTime, rpTime, anchor, metadata, resolve, elapsed, weekday, annotate, RULE });
 })();

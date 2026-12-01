@@ -14,6 +14,7 @@
 | --- | --- | --- |
 | 找文件、改界面或加载顺序 | [模块地图](./MODULES.md) | [架构与共享状态](./ARCHITECTURE.md#3-app-模块模式__s-约定) |
 | 改 RP 正文、提示词、记忆或提要 | [历史检索与请求调试](./history-retrieval-and-debug.md) | [玩家决定权](./player-agency.md)、[镜头路由](./rp-scene-routing.md)、[记忆故障降级](./memory-recall-fallback.md) |
+| 改单卡剧情助手或建议上下文 | [单卡剧情助手](./rp-world-narrative.md#单卡剧情助手) | [多角色世界的续演与剧情走向](./Multi-Agent-Engineering/09-world-time-and-records.md#世界续演与剧情走向) |
 | 改单卡微信回合、时间、发送归属或附件 | [微信与 RP 当前实现](./wechat-and-RP.md) | [剧情时间](./wechat-story-time.md)、[角色课表](./character-schedule.md)、[语音](./wechat-voice.md)、[长文档](./wechat-documents.md)、[消息编辑](./wechat-message-editing.md) |
 | 改上传图片、描述、历史回看或照片认知 | [RP 上传图片](./rp-chat-images.md)、[微信图片上下文](./wechat-and-RP.md#5-本轮新图历史和按需查看) | [视觉工具](./wechat-visual-tools-handoff.md)、[图片连发](./wechat-image-batch-limit.md)、[外貌认知](./appearance-cognition.md) |
 | 配置或改生图、参考图和本地推理 | [自然语言生图](./natural-language-image-generation.md) | [微信选参考图](./wechat-generation-references.md)、[本地生图工作台](./local-image-center.md)、[RP / RP-train / RP-image-center](./RP-RPTrain-RPImageCentre.md) |

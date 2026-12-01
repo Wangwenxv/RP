@@ -28,6 +28,7 @@
             if (message.role === 'user') text = __s.appendMessageImageDescriptions?.(message, text) || text;
             return text.replace(/data:image\/[^\s"'<>)]+/g, '[图片像素未附带]').trim();
         };
+        __s.cleanRpHistoryText = cleanRp;
         const collect = () => {
             const records = [], rpByIndex = new Map(), rpById = new Map();
             const turnByIndex = new Map();

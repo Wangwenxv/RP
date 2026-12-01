@@ -33,13 +33,14 @@
 | 27 | `27-wechat-media.js` | 图片提示与按需目录、相册、实际图片与描述卡片、新图视觉输入、查看工具、图片任务 |
 | 28 | `28-wechat-voice.js` | BreezeBlue 设置/目录、语音合成、单一播放器与作用域校验；批次复用 `27`，详见 [语音交接](./wechat-voice.md) |
 | 29 | `29-wechat-documents.js` | 文本附件、scope 校验、list/search/read 工具、隔离读者续读、预览下载与资源回收；新增附件拖入/输入框适配，详见 [文档交接](./wechat-documents.md)、[grep 检索交接](./wechat-document-search.md) 与 [界面交接](./wechat-layout-and-drop.md) |
-| 30 | `30-geography.js` | 单卡 RP 与微信的场景位置、地图预取和工具适配 |
+| 30 | `30-geography.js` | 单卡 RP 与微信的场景位置、地图预取和工具适配，给剧情助手提供位置、开放限制和路线估算 |
 | 31 | `31-map-library.js` | 地图库、内置地图副本、地图包导入导出 |
 | 32 | `32-full-backup.js` | 整库备份导出、导入预览和恢复 |
 | 33 | `33-conversation-clear.js` | RP/微信本段或全部清空、派生数据事务与晚到请求隔离 |
 | 34 | `34-history-retrieval.js` | RP/微信原文搜索/读取、当前分支来源、临时预算与原生工具包装 |
 | 35 | `35-world-session.js` | 多角色世界创建、存档、会话、状态、分支、RP 续演与剧情草稿 |
 | 36 | `36-chat-map.js` | 聊天地图抽屉、角色位置与玩家位置入口 |
+| 37 | `37-story-advisor.js` | 单卡 RP 剧情助手，按角色与分支维护页面内会话，选取素材并独立调用聊天模型 |
 
 > 微信的当前协议和维护入口见 [实现交接](./wechat-and-RP.md)。`wechat-media.js` 是独立资源服务，不属于 app 模块；图片二进制不进入历史文本。
 

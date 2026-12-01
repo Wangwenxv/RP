@@ -171,22 +171,25 @@
         __s.deleteWechatTimeTag = deleteWechatTimeTag;
         // 尚未设定剧情时间时使用固定起点，后续完全依赖分支时间线。
         const initialWechatTime = wxTime.parse('2025-03-11 18:30:00');
+        __s.resolveBranchStoryClock = timeline => wxTime.anchor(timeline, initialWechatTime);
         const wechatClock = computed(() => wxTime.anchor(wechatTimeline.value.length ? wechatTimeline.value
             : (__s.chatHistory.value || []).map(m => ({ ...m, channel: 'rp' })), initialWechatTime));
         __s.wechatClock = wechatClock;
-        const wechatClockLabel = computed(() => wxTime.format(wechatClock.value.time));
+        const wechatClockLabel = computed(() => wxTime.format(wechatClock.value.time, true));
         __s.wechatClockLabel = wechatClockLabel;
-        // 提示里的时钟多带一个星期，课表条目才用得起来；界面上的时钟仍只显示日期时间。
+        // 课表以分钟为单位，提示里的时钟附上星期。
         const wechatClockStamp = computed(() => {
-            const weekday = wxTime.weekday(wechatClock.value.time);
-            return weekday ? `${wechatClockLabel.value}（${weekday}）` : wechatClockLabel.value;
+            const time = wechatClock.value.time;
+            const weekday = wxTime.weekday(time);
+            const label = wxTime.format(time);
+            return weekday ? `${label}（${weekday}）` : label;
         });
         __s.wechatClockStamp = wechatClockStamp;
         __s.buildRpStoryClockPrompt = () => (__s.currentCharacter.value?.characterMemory
             || (__s.currentCharacter.value?.wechatEnabled && wechatClock.value.established))
-            ? `【当前剧情钟】${wechatClockStamp.value}。RP与微信共用此时刻，按它和课表判断她此刻在做什么；打开微信、请求耗时和原地聊天不推进剧情。若本轮确实推进时间，在正文首行写完整公历时标【YYYY年MM月DD日 HH时MM分】，与实际发生的剧情一致；不要无故跳时或倒退。` : '';
+            ? `【当前剧情钟】${wechatClockStamp.value}。RP与微信共用此时刻，按它和课表判断她此刻在做什么；微信发送时计入短暂的反应和打字时间，打开微信和请求耗时不推进剧情。若本轮确实推进时间，在正文首行写完整公历时标【YYYY年MM月DD日 HH时MM分】，与实际发生的剧情一致；不要无故跳时或倒退。` : '';
         const wechatSendTimeLabel = computed(() => wechatSendAt.value
-            ? `${wxTime.format(wxTime.parse(wechatSendAt.value))} 发送` : '同一时间发送');
+            ? `${wxTime.format(wxTime.parse(wechatSendAt.value), true)} 发送` : '自动计时');
         __s.wechatSendTimeLabel = wechatSendTimeLabel;
         const resetWechatSendTime = () => { wechatSendAt.value = ''; wechatTimeError.value = ''; showWechatTimePicker.value = false; };
         __s.resetWechatSendTime = resetWechatSendTime;
@@ -230,10 +233,16 @@
             applyWechatSendTime();
         };
         __s.advanceWechatSendTime = advanceWechatSendTime;
+        const wechatSpeakerAt = time => {
+            const last = wechatTimeline.value.findLast(item => item.channel === 'wechat' && ['user', 'assistant'].includes(item.role));
+            return wxTime.itemTime(last) === time ? last?.role : undefined;
+        };
         const resolveWechatReplyTimes = messages => {
             let previous = wechatClock.value.time;
+            let previousRole = wechatSpeakerAt(previous);
             return messages.map(message => {
-                previous = wxTime.resolve(message, previous);
+                previous = wxTime.resolve(message, previous, previousRole);
+                previousRole = 'assistant';
                 return { ...message, storyAt: previous };
             });
         };
@@ -477,12 +486,13 @@
         // ---- 时间线写入 ----
         const pushWechatItem = (item) => {
             let storyAt = item.storyAt;
-            if (item.channel === 'wechat' && ['user', 'assistant'].includes(item.role)) {
-                if (item.role === 'user' && !wxTime.valid(storyAt)) {
+            if (item.channel === 'wechat' && ['user', 'assistant'].includes(item.role) && !wxTime.valid(storyAt)) {
+                const current = wechatClock.value.time;
+                if (item.role === 'user' && wechatSendAt.value) {
                     if (!validateWechatSendTime()) return null;
-                    storyAt = wechatSendAt.value ? wxTime.parse(wechatSendAt.value) : wechatClock.value.time;
+                    storyAt = wxTime.parse(wechatSendAt.value);
                     resetWechatSendTime();
-                } else if (!wxTime.valid(storyAt)) storyAt = wxTime.resolve(item, wechatClock.value.time);
+                } else storyAt = wxTime.resolve(item, current, wechatSpeakerAt(current));
             }
             const record = {
                 id: generateUUID(),
@@ -925,7 +935,7 @@
                 userInfo: __s.buildUserInfoPrompt(),
                 relation: String(char.wechatRelation || '').trim(),
                 scene: String(char.wechatScene || '').trim(),
-                storyClock: `【当前剧情钟】${wechatClockStamp.value}。本轮回复以此为基准，按它和课表判断她此刻是否在上课、能不能回；连续消息沿用同一时刻，只有明确选择发送时间才推进。`,
+                storyClock: `【当前剧情钟】${wechatClockStamp.value}。本轮回复以此为基准，按它和课表判断她此刻是否在上课、能不能回。`,
                 stickerRule: wxProtocol.stickerRuleFor(wechatStickerTier()),
                 stickerCatalog: buildWechatStickerCatalog(),
                 mediaPrompt: [mediaPrompt, __s.buildWechatDocumentPrompt?.(), __s.buildGeographyPrompt?.('wechat'), __s.buildHistoryRetrievalPrompt?.('wechat')].filter(Boolean).join('\n'),
@@ -2257,8 +2267,9 @@
                 wechatStatusText.value = '';
                 const itemId = message._mediaTaskId ? `wx-${message._mediaTaskId}-${message._mediaTaskIndex}` : null;
                 if (!itemId || !wechatTimeline.value.some(item => item.id === itemId)) {
+                    const current = wechatClock.value.time;
                     const record = pushWechatItem({ ...(itemId ? { id: itemId } : {}), channel: 'wechat', role: 'assistant',
-                        storyAt: wxTime.resolve(message, wechatClock.value.time), type: message.type, content: message.content || '', ...(message.media ? { media: message.media } : {}), ...(message.voice ? { voice: message.voice } : {}) });
+                        storyAt: wxTime.resolve(message, current, wechatSpeakerAt(current)), type: message.type, content: message.content || '', ...(message.media ? { media: message.media } : {}), ...(message.voice ? { voice: message.voice } : {}) });
                     if (positionDecision && record) {
                         if (!positionOwner) {
                             positionOwner = record.id;
@@ -2369,9 +2380,16 @@
             wechatInput.value = '';
             removeWechatPendingImage();
 
-            if (text) pushWechatItem({ channel: 'wechat', role: 'user', type: 'text', content: text });
-            if (image) pushWechatItem({ channel: 'wechat', role: 'user', ...(imageItem || { type: 'image', content: image }) });
-            if (pendingDocument) pushWechatItem({ channel: 'wechat', role: 'user', ...__s.takeWechatPendingDocument() });
+            const items = [];
+            if (text) items.push({ type: 'text', content: text });
+            if (image) items.push(imageItem || { type: 'image', content: image });
+            if (pendingDocument) items.push(__s.takeWechatPendingDocument());
+            let storyAt;
+            for (const item of items) {
+                const sent = pushWechatItem({ channel: 'wechat', role: 'user', ...item, storyAt });
+                if (!sent) return;
+                storyAt = sent.storyAt;
+            }
             __s.loadVisibleWechatImages?.();
             scheduleWechatSave();
             scrollWechatToBottom();
@@ -2522,10 +2540,10 @@
                     continue;
                 }
                 const time = wxTime.itemTime(item);
-                const changed = time !== lastTs;
-                const legacyGap = lastTs !== null && (Math.abs(time - lastTs) >= 5 * 60000
-                    || wxTime.format(time).slice(0, 10) !== wxTime.format(lastTs).slice(0, 10));
-                if (time !== null && (lastTs === null || (changed && (wxTime.valid(item.storyAt) || legacyGap)))) {
+                const newGroup = wxTime.valid(item.storyAt) ? !wxTime.sameMinute(time, lastTs)
+                    : lastTs === null || Math.abs(time - lastTs) >= 5 * 60000
+                        || wxTime.format(time).slice(0, 10) !== wxTime.format(lastTs).slice(0, 10);
+                if (time !== null && newGroup) {
                     items.push({ kind: 'day', id: `day-${item.id}`, label: formatWechatDayLabel(time) });
                 }
                 lastTs = time;

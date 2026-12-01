@@ -159,6 +159,19 @@
             __s.replaceStoryRecap(null, scope);
             await saveStoryRecapNow(null, scope);
         };
+        __s.invalidateStoryRecapAfterRpChange = async (turn) => {
+            if (!Number.isInteger(turn) || turn < 1) return;
+            const scope = recapScopeId();
+            if (isRecapGenerating.value) __s.cancelStoryRecapWork();
+            if (loadedRecapScopeId !== scope) await ensureStoryRecapLoaded();
+            if (scope !== recapScopeId() || turn > (storyRecap.value?.coversThroughTurn || 0)) return;
+            __s.replaceStoryRecap(null, scope);
+            try { await saveStoryRecapNow(null, scope); }
+            catch (error) {
+                console.error('清理失效的 RP 前情提要失败:', error);
+                __s.showToast('旧提要清理未保存，请重新压缩上下文', 'warning');
+            }
+        };
 
         /**
          * 压缩覆盖范围：**全部** RP 轮次 + 全部微信消息。
@@ -190,6 +203,7 @@
             return timed + (silent
                 ? `\n【未发送消息的行为记录】${characterName}此轮未发微信；${window.RPHubWeChatProtocol.describeSilence(item.replySilence)}。这是内部状态，不是微信正文。` : '');
         };
+        __s.formatRecapWechatLine = formatRecapWechatLine;
 
         /**
          * 截止点前的 RP 正文（压缩素材），按 chatHistory 下标索引。

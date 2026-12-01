@@ -107,11 +107,13 @@
                     finalContent = msg.originalCot + '\n\n' + finalContent;
                 }
                 if (msg.role === 'user') __s.rebaseRpMessageImagePositions(msg, finalContent);
+                const previousTurn = getConversationTurnAtIndexFromSnapshot(__s.buildConversationTurnSnapshot(), index);
                 msg.content = finalContent;
                 delete msg.styleFilterHits;
                 __s.openStyleFilterMessageKey.value = '';
                 clearMessageEditState(msg);
                 __s.abortConversationBackgroundWork();
+                await __s.invalidateStoryRecapAfterRpChange?.(previousTurn);
                 const snapshot = await __s.ensureConversationMessageIds();
                 const affectedTurn = snapshot.turns.find(turnInfo =>
                     (turnInfo.sourceIndexes || []).includes(index)
@@ -461,6 +463,7 @@
                     await removeClassicMemoriesForConversationTurn(snapshot, affectedTurn);
                 }
                 __s.chatHistory.value = nextHistory;
+                await __s.invalidateStoryRecapAfterRpChange?.(affectedTurn ?? getConversationTurnAtIndexFromSnapshot(snapshot, index));
                 __s.restoreSecondaryClassicMemoriesForTurnCount(
                     __s.buildConversationTurnSnapshot(nextHistory, { includeSystem: false }).turns.length
                 );
@@ -512,6 +515,7 @@
                         __s.recentGenerationTimes.value = __s.recentGenerationTimes.value.filter(t => (t.id || t) !== msg.id);
                     }
                     __s.chatHistory.value = __s.chatHistory.value.slice(0, index);
+                    await __s.invalidateStoryRecapAfterRpChange?.(turnAtIndex);
                     syncMemoryConversationBindings(__s.buildConversationTurnSnapshot());
                     __s.removeOrphanedUiTemplateCorrections();
                     await __s.saveConversationMutationNow({ saveTemplateRuntime: uiCleanup.logs > 0 || uiCleanup.blocks > 0 });

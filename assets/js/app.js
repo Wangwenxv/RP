@@ -277,6 +277,7 @@ const app = createApp({
         __sections.historyRetrieval(__s);
         __sections.worldSession(__s);
         __sections.chatMap(__s);
+        __sections.storyAdvisor(__s);
 
         return {
             readRpChatImageBlob: __s.readRpChatImageBlob, isPreparingChatImages: __s.isPreparingChatImages,
@@ -288,6 +289,16 @@ const app = createApp({
             peekRpChatImage: __s.peekRpChatImage, leaveRpChatImage: __s.leaveRpChatImage, openRpChatImage: __s.openRpChatImage,
             releaseRpChatImagePreview: __s.releaseRpChatImagePreview, copyRpChatImage: __s.copyRpChatImage,
             ...__s.chatMapExports,
+            storyAdvisor: __s.storyAdvisor, storyAdvisorOpen: __s.storyAdvisorOpen, storyAdvisorLauncher: __s.storyAdvisorLauncher,
+            storyAdvisorCloseButton: __s.storyAdvisorCloseButton, storyAdvisorScroll: __s.storyAdvisorScroll,
+            storyAdvisorAvailable: __s.storyAdvisorAvailable, storyAdvisorBlocked: __s.storyAdvisorBlocked,
+            storyAdvisorPicker: __s.storyAdvisorPicker, storyAdvisorSourceTab: __s.storyAdvisorSourceTab, storyAdvisorSearch: __s.storyAdvisorSearch,
+            storyAdvisorSources: __s.storyAdvisorSources, storyAdvisorSourceLimit: __s.storyAdvisorSourceLimit,
+            storyAdvisorOptions: __s.storyAdvisorOptions, storyAdvisorSelected: __s.storyAdvisorSelected,
+            openStoryAdvisor: __s.openStoryAdvisor, closeStoryAdvisor: __s.closeStoryAdvisor, runStoryAdvisor: __s.runStoryAdvisor,
+            stopStoryAdvisor: __s.stopStoryAdvisor, newStoryAdvisorSession: __s.newStoryAdvisorSession,
+            toggleStoryAdvisorSource: __s.toggleStoryAdvisorSource, toggleStoryAdvisorPicker: __s.toggleStoryAdvisorPicker,
+            setStoryAdvisorSourceTab: __s.setStoryAdvisorSourceTab,
             wechatImageModels: __s.wechatImageModels, wechatImageModelsLoading: __s.wechatImageModelsLoading,
             wechatImageModelStatus: __s.wechatImageModelStatus, loadWechatImageModels: __s.loadWechatImageModels,
             wechatImageProtocols: __s.wechatImageProtocols, wechatImageSizes: __s.wechatImageSizes,

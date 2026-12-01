@@ -2,7 +2,7 @@
 const http = require('node:http'), fs = require('node:fs'), path = require('node:path');
 const assert = require('node:assert/strict');
 const { chromium } = require('playwright-core');
-const ROOT = path.resolve(__dirname, '../..'), OUTPUT = path.join(ROOT, '.refactor-tmp');
+const ROOT = path.resolve(__dirname, '../..'), OUTPUT = path.join(ROOT, 'tmp', 'wechat-time');
 const errors = [], requests = [];
 const server = http.createServer((req, res) => {
   const file = path.resolve(ROOT, '.' + decodeURIComponent(req.url.split('?')[0] === '/' ? '/index.html' : req.url.split('?')[0]));
@@ -46,7 +46,7 @@ const check = (label, value) => { assert.ok(value, label); checks++; console.log
     fs.mkdirSync(OUTPUT, { recursive: true });
     await wx.getByRole('button', { name: '选择发送时间', exact: true }).click();
     check('发送时间选择沿用原有弹窗', await wx.getByRole('dialog', { name: '选择发送时间' }).isVisible());
-    check('初始剧情时间使用固定默认日期', await page.evaluate(() => window.__APP_PROXY__.wechatClockLabel === '2025-03-11 18:30'));
+    check('初始剧情时间使用固定默认日期，默认自动计时', await page.evaluate(() => window.__APP_PROXY__.wechatClockLabel === '2025-03-11 18:30:00' && window.__APP_PROXY__.wechatSendTimeLabel === '自动计时'));
     await wx.getByRole('button', { name: '＋ 添加标签', exact: true }).click();
     await wx.getByLabel('快捷标签分钟数').fill('15');
     await wx.getByRole('button', { name: '保存标签', exact: true }).click();
@@ -67,25 +67,35 @@ const check = (label, value) => { assert.ok(value, label); checks++; console.log
       await wx.getByRole('textbox', { name: '微信消息', exact: true }).fill(text);
       await wx.getByRole('button', { name: '发送', exact: true }).click();
     }
-    check('连发沿用同一时间并只有一个分隔', await page.locator('.wx-day').count() === 1 && await page.evaluate(() => !window.__APP_PROXY__.wechatSendAt));
+    check('连发的气泡相差几秒，同一分钟只显示一个分隔', await page.locator('.wx-day').count() === 1
+      && await page.locator('.wx-row[title="2023-08-01 18:00:03"]').count() === 1 && await page.evaluate(() => {
+      const r = window.__APP_PROXY__;
+      const messages = r.wechatTimeline.filter(item => item.channel === 'wechat');
+      return !r.wechatSendAt && messages[1].storyAt - messages[0].storyAt === 3000 && r.wechatClockLabel === '2023-08-01 18:00:03';
+    }));
     await wx.getByRole('button', { name: '选择发送时间', exact: true }).click();
     await wx.getByRole('button', { name: '等一小时', exact: true }).click();
     await wx.getByRole('textbox', { name: '微信消息', exact: true }).fill('现在呢');
     await wx.getByRole('button', { name: '发送', exact: true }).click();
-    check('一小时后形成新的分隔', await page.locator('.wx-day').count() === 2 && await page.evaluate(() => window.__APP_PROXY__.wechatClockLabel === '2023-08-01 19:00'));
+    check('一小时后形成新的分隔', await page.locator('.wx-day').count() === 2 && await page.evaluate(() => window.__APP_PROXY__.wechatClockLabel === '2023-08-01 19:00:03'));
     await wx.getByRole('button', { name: /让对方回复/ }).click();
     await page.waitForFunction(() => !window.__APP_PROXY__.isWechatGenerating && window.__APP_PROXY__.wechatTimeline.some(item => item.role === 'assistant' && item.channel === 'wechat'));
     const history = requests[0].messages.filter(m => m.role === 'user' && typeof m.content === 'string' && m.content.includes('你在忙吗'));
     check('真实 API 请求仍合并连发，变化处才有时间标记', history.length === 1 && (history[0].content.match(/【发送时间：/g) || []).length === 2 && history[0].content.includes('距上一条 1小时'));
-    check('模型延迟一小时后连发，实际播放只等打字动画', await page.evaluate(() => window.__APP_PROXY__.wechatClockLabel === '2023-08-01 20:00') && await page.locator('.wx-day').count() === 3);
+    check('模型延迟一小时后按秒连发，实际播放只等打字动画', await page.evaluate(() => window.__APP_PROXY__.wechatClockLabel === '2023-08-01 20:00:06') && await page.locator('.wx-day').count() === 3);
+    check('记录复制保留双方的剧情秒数', await page.evaluate(() => {
+      const text = window.__APP_PROXY__.buildWechatTranscriptText();
+      return text.includes('下午6:00:03\n我想和你说点事') && text.includes('下午8:00:03\n刚才在忙') && text.includes('下午8:00:06\n现在有空了');
+    }));
     await page.screenshot({ path: path.join(OUTPUT, 'wechat-time-desktop.png'), animations: 'disabled' });
     await wx.getByRole('button', { name: '选择发送时间', exact: true }).click();
+    assert.equal(await wx.getByLabel('剧情发送日期时间').getAttribute('min'), '2023-08-01T20:00:06');
     await wx.getByLabel('剧情发送日期时间').fill('2023-08-01T17:00');
     await wx.getByRole('button', { name: '使用这个时间', exact: true }).click();
     check('倒退时间在弹窗提示并保留选择', await wx.getByRole('alert').filter({ hasText: '不能早于' }).isVisible());
-    await wx.getByRole('button', { name: '沿用当前时间', exact: true }).click();
+    await wx.getByRole('button', { name: '恢复自动计时', exact: true }).click();
     await page.evaluate(async () => { const r = window.__APP_PROXY__; await r.closeWechat(); await r.openWechat(); });
-    check('关闭重开恢复已保存剧情钟和所有消息', await page.evaluate(() => window.__APP_PROXY__.wechatClockLabel === '2023-08-01 20:00' && window.__APP_PROXY__.wechatTimeline.filter(m => m.channel === 'wechat').length === 5));
+    check('关闭重开恢复已保存剧情钟和所有消息', await page.evaluate(() => window.__APP_PROXY__.wechatClockLabel === '2023-08-01 20:00:06' && window.__APP_PROXY__.wechatTimeline.filter(m => m.channel === 'wechat').length === 5));
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => window.__LAYOUT_READY__, { timeout: 60000 });
     await page.evaluate(async () => {
