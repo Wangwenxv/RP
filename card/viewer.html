@@ -42,6 +42,9 @@ button,input,select,textarea{font-family:inherit}
 .brand{display:flex;align-items:center;gap:8px;font-weight:600;white-space:nowrap;font-size:14.5px}
 .brand .dot{width:9px;height:9px;border-radius:3px;background:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
 .spacer{flex:1}
+.stamp{font-size:11.5px;color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums;padding-left:2px}
+.stamp b{font-weight:600;color:var(--ink2)}
+@media (max-width:1180px){.stamp{display:none}}
 .sel{
   max-width:320px;height:32px;padding:0 28px 0 10px;border:1px solid var(--line2);border-radius:9px;
   background:var(--panel);color:var(--ink);font-size:13px;appearance:none;cursor:pointer;outline:none;
@@ -246,6 +249,7 @@ textarea.ed:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-s
 <body>
 <header class="topbar">
   <div class="brand"><span class="dot"></span>角色卡阅读器</div>
+  <span class="stamp" id="buildStamp" style="display:none"></span>
   <select id="cardSelect" class="sel" style="display:none"></select>
   <div class="spacer"></div>
   <div class="searchbox">
@@ -1064,6 +1068,15 @@ function setCards(list){
     sel.value = '0';
   } else {
     sel.style.display = 'none';
+  }
+  var stampEl = $('buildStamp');
+  if(stampEl){
+    if(window.__BUILT_AT__){
+      stampEl.innerHTML = '生成于 ' + esc(window.__BUILT_AT__) + ' · ' + S.cards.length + ' 张卡';
+      stampEl.style.display = '';
+    } else {
+      stampEl.style.display = 'none';
+    }
   }
   render();
 }
