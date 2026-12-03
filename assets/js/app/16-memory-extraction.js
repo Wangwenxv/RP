@@ -160,7 +160,6 @@
             if (!summary) throw new Error('副模型没有返回有效总结');
             return summary.replace(/\n{3,}/g, '\n\n');
         };
-        __s.requestClassicMemoryCompletion = requestClassicMemoryCompletion;
         const requestClassicMemorySummary = async (job, signal) => {
             const requestMessages = [{
                 role: 'system',

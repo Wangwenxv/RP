@@ -184,7 +184,7 @@
             const { uuid, name, description, personality, scenario, wechatPeerName, geography } = __s.currentCharacter.value;
             return { rpCount: rp.length, wxCount: wechat.length,
                 evidence: signature([rp.slice(0, length?.rpCount).map(rpIdentity), wechat.slice(0, length?.wxCount).map(wxIdentity),
-                    __s.storyRecap.value?.text, worldItems(), [uuid, name, description, personality, scenario, wechatPeerName, geography?.bindings],
+                    __s.getStoryRecapText?.() ?? __s.storyRecap.value?.text, worldItems(), [uuid, name, description, personality, scenario, wechatPeerName, geography?.bindings],
                     __s.getChatGeographyWorld?.(), state.sources, [...state.selected].sort()]) };
         };
 
@@ -220,7 +220,7 @@
                     personality: excerpt(character.personality, 1000), scenario: excerpt(character.scenario, 1200) },
                 geography: state.sources.geography ? __s.buildStoryAdvisorGeography({ focus, recentText: recentText.join('\n'), storyClock }) : undefined,
                 worldInfo,
-                recap: state.sources.recap ? excerpt(__s.storyRecap.value?.text, 3200) : undefined,
+                recap: state.sources.recap ? excerpt(__s.getStoryRecapText?.() ?? __s.storyRecap.value?.text, 3200) : undefined,
                 recentRp,
                 recentWechat,
                 selectedSources,

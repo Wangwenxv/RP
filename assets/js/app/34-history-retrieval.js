@@ -6,7 +6,7 @@
         const names = new Set(H.definitions.map(tool => tool.function.name));
         const scope = () => __s.getCurrentStoryBranchScopeId();
         const available = () => __s.settings.historyRetrievalEnabled !== false && !!__s.currentCharacter.value?.uuid
-            && (!!String(__s.storyRecap?.value?.text || '').trim()
+            && (!!String(__s.getStoryRecapText?.() || __s.storyRecap?.value?.text || '').trim()
                 || (__s.memorySettings.enabled && __s.classicMemories.value.some(memory => String(memory.summary || '').trim()))
                 || (__s.wechatTimeline?.value || []).filter(item => item.channel === 'wechat').length > 30);
         __s.historyRetrievalTools = () => available() ? H.definitions : [];

@@ -2,7 +2,7 @@
 const http = require('node:http'), fs = require('node:fs'), path = require('node:path');
 const assert = require('node:assert/strict');
 const { chromium } = require('playwright-core');
-const ROOT = path.resolve(__dirname, '../..'), OUTPUT = path.join(ROOT, '.refactor-tmp');
+const ROOT = path.resolve(__dirname, '../..'), OUTPUT = path.join(ROOT, 'tmp/wechat-described-images');
 const DESCRIPTION = '北苑宿舍楼下，一盏路灯照亮潮湿的台阶，树影落在墙上。';
 const requests = [], errors = [], providers = [];
 let fixture = 'active', browser, page, checks = 0;
@@ -99,8 +99,8 @@ const server = http.createServer((req, res) => {
   await page.evaluate(async () => { const s = window.__APP_PROXY__; await s.closeWechat(); s.userInput = '我看过照片后，继续刚刚的剧情。'; await s.sendMessage(); });
   check('微信回 RP 保留描述型图片和配文边界，无视觉字节', /画面描述.*北苑.*不是发送者的文字配文/.test(JSON.stringify(requests.at(-1).messages)) && !/image_url|data:image\//.test(JSON.stringify(requests.at(-1).messages)));
   fixture = 'recap';
-  await page.evaluate(async () => { await window.__APP_PROXY__.runStoryRecap(); });
-  check('压缩素材同样保留描述而不把它变成配文', /画面描述.*北苑.*不是发送者的文字配文/.test(JSON.stringify(requests.at(-1).messages)) && await page.evaluate(() => !!window.__APP_PROXY__.storyRecap?.text));
+  await page.evaluate(async () => { const app = window.__APP_PROXY__; app.settings.storyRecapKeepTurns = 0; await app.runStoryRecap(); });
+  check('压缩素材同样保留描述而不把它变成配文', /画面描述.*北苑.*不是发送者的文字配文/.test(JSON.stringify(requests.at(-1).messages)) && await page.evaluate(() => !!window.__APP_PROXY__.storyRecap?.segments?.[0]?.text));
   await page.evaluate(async () => { const s = window.__APP_PROXY__; await s.openWechat(); await s.clearWechatTimeline(); });
   await page.getByRole('button', { name: /清空全部 RP/ }).click();
   await page.waitForFunction(() => !window.__APP_PROXY__.showConversationClear);

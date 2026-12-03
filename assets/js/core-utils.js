@@ -16,9 +16,9 @@ const generateUUID = () => {
 };
 
 const parseCotCache = new Map();
-const parseCot = (text) => {
+const parseCot = (text, { cache = true } = {}) => {
     if (!text) return { cot: '', rawCot: '', ranges: [], closingTags: '', main: '', isFinished: false };
-    if (parseCotCache.has(text)) return parseCotCache.get(text);
+    if (cache && parseCotCache.has(text)) return parseCotCache.get(text);
 
     // 重复开标签仍属于分析；只有真正的闭合标签才能放行正文。
     const tokens = /<(html|script|style|ui_template_updates)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)|<!--[\s\S]*?(?:-->|$)|```[\s\S]*?(?:```|$)|`[^`\r\n]*`|<\s*(\/?)\s*(thinking|think|cot)\s*>|<\/?[a-zA-Z][\w:-]*(?:[^"'<>]|"[^"]*"|'[^']*')*>/gi;
@@ -59,6 +59,7 @@ const parseCot = (text) => {
         .map((part, index) => index % 2 ? part : part.replace(/</g, '&lt;')).join('');
     const closingTags = [...openTags].reverse().map(tag => `</${tag}>`).join('');
     const result = { cot, rawCot, ranges, closingTags, main: mainContent.trim(), isFinished: hasCot && !openTags.length };
+    if (!cache) return result;
     parseCotCache.set(text, result);
     // Limit cache size to prevent memory leaks in extremely long sessions
     if (parseCotCache.size > 2000) {

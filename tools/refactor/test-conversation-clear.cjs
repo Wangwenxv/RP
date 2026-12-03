@@ -35,7 +35,7 @@ function harness() {
     isConversationClearing: { value: false }, storyBranchSwitching: { value: false }, switchingCharacterIndex: { value: -1 },
     _classicMemoriesLoaded: true, _classicExtractionEpoch: 0,
     memorySettings: { enabled: false }, activeStoryBranchId: { value: 'main' },
-    settings: { apiUrl: 'https://mock.local/v1', apiKey: 'k', model: 'mock' },
+    settings: { apiUrl: 'https://mock.local/v1', apiKey: 'k', model: 'mock', storyRecapKeepTurns: 0 },
     user: { name: '玩家' }, userInput: { value: '' }, retryingClassicMemoryId: { value: '' },
     worldInfo: { value: [] }, presets: { value: [] }, pendingActiveWechatMessages: [],
     getCurrentStoryBranchScopeId: () => scope,
@@ -45,7 +45,6 @@ function harness() {
       item.role === 'user' ? [{ turn: Math.floor(index / 2) + 1, sourceIndexes: [index, index + 1].filter(i => i < history.length) }] : []) }),
     getPostprocessedChatMessages: history => history,
     requestTrackedChatCompletion: async options => { requests.push(options); return { content: '{"messages":[]}' }; },
-    requestClassicMemoryCompletion: async () => '总结',
     stopGeneration() {}, waitForConversationIdle: async () => true,
     abortConversationBackgroundWork: () => { state._classicExtractionEpoch++; },
     debouncedSave: { cancel() {} }, chatHistorySaveQueue: Promise.resolve(),
@@ -148,11 +147,11 @@ test('打开菜单后切换分支不清理新的分支', async () => {
 test('晚到的提要请求即使忽略 abort 也不能复活清掉的剧情', async () => {
   const h = harness(), s = h.state, late = deferred(), started = deferred();
   s.chatHistory.value = history(); s.replaceWechatTimeline(timeline());
-  s.requestClassicMemoryCompletion = async () => { started.resolve(); return late.promise; };
+  s.requestTrackedChatCompletion = async () => { started.resolve(); return late.promise; };
   const running = s.runStoryRecap(); await started.promise;
   await s.openConversationClear('wechat');
   assert.equal(await s.clearConversationContent('all'), true);
-  late.resolve('过期提要：删除RP2'); await running;
+  late.resolve({ content: '过期提要：删除RP2', finishReason: 'stop' }); await running;
   assert.equal(s.storyRecap.value, null);
   assert.equal(h.stored.get('story_recap/branch-a'), null);
 });

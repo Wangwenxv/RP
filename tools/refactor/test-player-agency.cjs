@@ -7,7 +7,7 @@ const read = name => fs.readFileSync(path.join(ROOT, 'assets/js', name), 'utf8')
 const plain = value => JSON.parse(JSON.stringify(value));
 function harness() {
   const requests = [], stored = new Map(), toasts = [];
-  const c = vm.createContext({ window: {}, console, AbortController,
+  const c = vm.createContext({ window: {}, console: { ...console, error() {} }, AbortController,
     ref: value => ({ value }), reactive: value => value, computed: get => ({ get value() { return get(); } }), watch() {},
     parseCot: text => ({ main: String(text).replace(/<cot>[\s\S]*?<\/cot>/g, '') }),
     getMainDb: () => ({}), initDB: async () => {}, cloneForStorage: plain,
@@ -19,7 +19,7 @@ function harness() {
   c.BUILTIN_PROMPTS = c.window.RPHubBuiltinContent.prompts;
   c.window.RPHubUtils = { parseCot: c.parseCot };
   const s = { currentCharacter: { value: { uuid: 'fixture', name: '林晚' } }, user: { name: '阿伟' },
-    memorySettings: { classicModel: 'summary-fixture' }, settings: { apiUrl: 'https://mock.local', apiKey: 'fixture' },
+    memorySettings: { classicModel: 'summary-fixture' }, settings: { apiUrl: 'https://mock.local', apiKey: 'fixture', model: 'chat-fixture', storyRecapKeepTurns: 0 },
     chatHistory: { value: [] }, classicMemories: { value: [] }, wechatTimeline: { value: [] },
     isConversationBusy: { value: false }, getCurrentStoryBranchScopeId: () => 'fixture', showToast: (...args) => toasts.push(args),
     stripNextResponsePrompt: text => text, stripUiTemplateContextInjection: text => text, stripDisabledImageGenContext: text => text,
@@ -167,9 +167,12 @@ test('RP与微信混合提要保留身份、时间顺序与未决状态约束，
   await s.runStoryRecap();
   assert.equal(requests.length, 1);
   assert.equal(toasts.filter(item => item[1] === 'error').length, 0);
-  assert.equal(stored.get('story_recap/fixture').text, '核对后的总结');
+  const savedRecap = stored.get('story_recap/fixture');
+  assert.equal(savedRecap.segments[0].text, '核对后的总结');
   assert.match(requests[0].messages[0].content, /以更正后的状态为准/);
   assert.ok(requests[0].messages.some(message => message.content === material));
+  assert.equal(s.buildStoryRecapMessages().length, 1);
+  s.storyRecap.value = { ...savedRecap.segments[0], keepRPTurns: 2, keepWechatCount: 2 };
   assert.match(s.buildRecapRecentRpText(), /【RP玩家原输入｜阿伟】我没有出门/);
   const archives = s.buildStoryRecapMessages();
   assert.equal(archives.length, 3, '摘要、RP窗口、微信窗口各自独立');
@@ -194,16 +197,80 @@ test('RP与微信混合提要保留身份、时间顺序与未决状态约束，
 test('开启逐轮记忆后，前情提要仍读完整正文而不是替换后的总结；已有提要也不会让原文目标变成旧总结', async () => {
   const h = harness(), { s, requests } = h;
   s.memorySettings.enabled = true;
-  s.chatHistory.value = [{ role: 'user', content: '我只借蓝色钥匙，周五还，没有答应留宿。' }, { role: 'assistant', content: '钥匙编号 K731，在第三层抽屉。' }];
+  s.chatHistory.value = [{ role: 'user', content: '我只借蓝色钥匙，周五还，没有答应留宿。' }, { role: 'assistant', content: '钥匙编号 K731。\n\n位置：第三层抽屉。' }];
   s.classicMemories.value = [{ turn: 1, summary: 'MEMORY_SHORT 只是借钥匙' }];
   s.buildConversationTurnSnapshot = () => ({ turns: [{ turn: 1, sourceIndexes: [0, 1] }] });
   await h.recap(); s.storyRecap.value = { text: 'OLD_RECAP 钥匙事件', coversThroughTurn: 0, coversWechatCount: 0 };
   await s.runStoryRecap();
   const material = requests[0].messages.find(message => message.content.includes('【RP玩家原输入'));
-  assert.match(material.content, /编号 K731.*第三层抽屉/);
+  assert.match(material.content, /编号 K731。\n\n位置：第三层抽屉/);
   assert.match(material.content, /没有答应留宿/); assert.doesNotMatch(material.content, /MEMORY_SHORT/);
   assert.ok(requests[0].messages.every(message => !message.content.includes('OLD_RECAP')));
   assert.equal(requests[0].requestLabel, 'RP/微信前情提要');
+  assert.equal(requests[0].model, 'chat-fixture');
+  const prompt = requests[0].messages[0].content;
+  assert.match(prompt, /同一天的 RP 和微信写在同一条里/);
+  assert.match(prompt, /YYYY\.MM\.DD[\s\S]*线索：[\s\S]*按当天的场景分段写详细正文/);
+  assert.match(prompt, /下周办比赛、两人自由组队、可跨专业和跨年级、下节课登记/);
+  assert.match(prompt, /每天的篇幅随当天的信息量增长，无固定字数目标/);
+});
+
+test('日条目压缩提供 RP 时标和微信剧情时间，跨日保留顺序，现实时间与正文里的计划不当作日期', async () => {
+  const h = harness(), { s, requests } = h;
+  const time = h.c.window.RPHubWeChatTime;
+  s.chatHistory.value = [
+    { role: 'user', content: '老师说比赛可能在 2025.03.12。' },
+    { role: 'assistant', content: '<cot>幕外内容</cot>\n【2025年03月05日 16时40分】\n老师通知下周比赛，需要两人组队。' },
+    { role: 'user', content: '【2025.3.6】\n我还没找到队友。' },
+    { role: 'assistant', content: '【2025.02.29】\n林晚提议下节课前问同学。' }
+  ];
+  s.buildConversationTurnSnapshot = () => ({ turns: [{ turn: 1, sourceIndexes: [0, 1] }, { turn: 2, sourceIndexes: [2, 3] }] });
+  s.wechatTimeline.value = [
+    { channel: 'rp', rpIndex: 0 }, { channel: 'rp', rpIndex: 1 },
+    { channel: 'wechat', role: 'user', content: '队友找到了吗？', storyAt: time.parse('2025-03-05 23:58') },
+    { channel: 'wechat', role: 'assistant', content: '还没有。', storyAt: time.parse('2025-03-06 00:01') },
+    { channel: 'wechat', role: 'user', content: '旧记录补充', ts: Date.UTC(2030, 6, 1, 12) },
+    { channel: 'rp', rpIndex: 2 }, { channel: 'rp', rpIndex: 3 }
+  ];
+  await h.recap();
+  await s.runStoryRecap();
+  const material = requests[0].messages[1].content;
+  assert.match(material, /2025\.03\.12[\s\S]+【RP 场景时间：2025-03-05 16:40】[\s\S]+【发送时间：2025-03-05 23:58:00】[\s\S]+【发送时间：2025-03-06 00:01:00[^】]*】[\s\S]+旧记录补充[\s\S]+【RP 场景日期：2025-03-06】/);
+  assert.doesNotMatch(material, /2030-07|幕外内容|场景日期：2025-02-29|场景日期：2025-03-12/);
+  assert.equal((material.match(/【RP 场景(?:时间|日期)：/g) || []).length, 2);
+  assert.match(requests[0].messages.at(-1).content, /核对当天经过、后来要做的事/);
+});
+
+test('独立压缩模型完整保存长提要，输出截断或被过滤时保留原提要和覆盖范围', async () => {
+  const h = harness(), { s, stored, toasts } = h;
+  s.memorySettings.classicModel = '';
+  s.settings.storyRecapModel = 'recap-fixture';
+  s.chatHistory.value = [{ role: 'user', content: '旧约定' }, { role: 'assistant', content: '旧回应' }];
+  s.buildConversationTurnSnapshot = () => ({ turns: [{ turn: 1, sourceIndexes: [0, 1] }] });
+  const longRecap = '可检索的旧细节。'.repeat(1200) + '末尾的未完事项';
+  s.requestTrackedChatCompletion = async options => {
+    assert.equal(options.model, 'recap-fixture');
+    assert.equal(options.maxTokens, undefined);
+    assert.equal(options.stream, true);
+    assert.equal(options.requireStreamEnd, true);
+    assert.equal(options.timeoutMs, 300_000);
+    return { content: longRecap, finishReason: 'stop' };
+  };
+  await h.recap();
+  await s.runStoryRecap();
+  const saved = stored.get('story_recap/fixture');
+  assert.equal(saved.segments[0].text, longRecap);
+  assert.ok(s.buildStoryRecapMessages()[0].content.endsWith(longRecap));
+  s.chatHistory.value.push({ role: 'user', content: '新约定' }, { role: 'assistant', content: '新回应' });
+  s.buildConversationTurnSnapshot = () => ({ turns: [{ turn: 1, sourceIndexes: [0, 1] }, { turn: 2, sourceIndexes: [2, 3] }] });
+  for (const finishReason of ['length', 'content_filter']) {
+    s.requestTrackedChatCompletion = async () => ({ content: '半份提要', finishReason });
+    await s.runStoryRecap();
+    assert.equal(stored.get('story_recap/fixture'), saved);
+    assert.equal(s.storyRecap.value.coversThroughTurn, 1);
+    assert.equal(s.storyRecap.value.segments[0].text, longRecap);
+    assert.equal(toasts.at(-1)[1], 'error');
+  }
 });
 
 test('增强召回不重复注入当前上下文中已经存在的同一总结，相关候选仍附来源且不改原消息', () => {
@@ -217,8 +284,9 @@ test('增强召回不重复注入当前上下文中已经存在的同一总结�
   assert.match(result[1].content, /其他候选/); assert.match(result[1].content, /高相关度.*事实证明/);
 });
 
-test('自动压缩按输入 Token 触发，旧提要只合并新增原文且同一覆盖范围不再发请求', async () => {
+test('自动压缩按输入 Token 触发，只发送新增原文并追加提要段', async () => {
   const h = harness(), { s, requests, stored } = h;
+  s.memorySettings.classicModel = '';
   s.chatHistory.value = [
     { role: 'user', content: '旧原文Ａ' }, { role: 'assistant', content: '旧回应Ａ' },
     { role: 'user', content: '新增原文Ｂ' }, { role: 'assistant', content: '新增回应Ｂ' }
@@ -230,8 +298,7 @@ test('自动压缩按输入 Token 触发，旧提要只合并新增原文且同�
   ];
   await h.recap();
   s.settings.autoRecapTokenLimit = 100;
-  await s.setRecapKeepSettings({ rpTurns: 1, wechatCount: 0 });
-  s.storyRecap.value = { text: '旧提要Ｃ', coversThroughTurn: 1, coversWechatCount: 1, keepRPTurns: 1, keepWechatCount: 0 };
+  s.storyRecap.value = { text: '旧提要Ｃ', coversThroughTurn: 1, coversWechatCount: 1, timelineCut: true };
   const imageOnly = [{ role: 'user', content: [{ type: 'image_url', image_url: { url: 'data:image/png;base64,' + 'x'.repeat(10000) } }] }];
   await s.maybeRunAutomaticStoryRecap({ messages: imageOnly });
   await s.maybeRunAutomaticStoryRecap({ inputTokens: 100 });
@@ -239,13 +306,81 @@ test('自动压缩按输入 Token 触发，旧提要只合并新增原文且同�
   await s.maybeRunAutomaticStoryRecap({ inputTokens: 101 });
   assert.equal(requests.length, 1);
   assert.equal(requests[0].requestLabel, 'RP 自动上下文压缩');
+  assert.equal(requests[0].model, 'chat-fixture');
+  assert.match(requests[0].messages.at(-1).content, /只记录本段提供的原文/);
   const wire = JSON.stringify(requests[0].messages);
-  for (const content of ['旧提要Ｃ', '新增原文Ｂ', '新微信乙']) assert.ok(wire.includes(content));
-  assert.doesNotMatch(wire, /旧原文Ａ|旧微信甲/);
+  for (const content of ['新增原文Ｂ', '新微信乙']) assert.ok(wire.includes(content));
+  assert.doesNotMatch(wire, /旧提要Ｃ|旧原文Ａ|旧微信甲/);
   assert.equal(stored.get('story_recap/fixture').coversThroughTurn, 2);
+  assert.equal(stored.get('story_recap/fixture').segments[0].text, '旧提要Ｃ');
+  assert.equal(stored.get('story_recap/fixture').segments.length, 2);
   await s.maybeRunAutomaticStoryRecap({ inputTokens: 10000 });
   assert.equal(requests.length, 1);
   assert.equal(s.chatHistory.value[0].content, '旧原文Ａ');
+});
+
+test('按统一时间线留出最近三轮，微信连发算一轮，掠过切点的 RP 保持完整', async () => {
+  const h = harness(), { s, requests } = h;
+  s.chatHistory.value = Array.from({ length: 6 }, (_, index) => ({
+    role: index % 2 ? 'assistant' : 'user', content: `RP正文${index + 1}`
+  }));
+  s.buildConversationTurnSnapshot = () => ({ turns: [1, 2, 3].map((turn, index) => ({ turn, sourceIndexes: [index * 2, index * 2 + 1] })) });
+  const rp = rpIndex => ({ channel: 'rp', rpIndex });
+  const wx = (role, content) => ({ channel: 'wechat', role, content });
+  s.wechatTimeline.value = [rp(0), rp(1), wx('user', '旧微信'), wx('assistant', '旧微信回复'),
+    rp(2), wx('user', '新微信甲'), wx('user', '同轮连发'), wx('assistant', '同轮回复'), rp(3), rp(4), rp(5),
+    wx('user', '新微信乙'), wx('assistant', '新微信乙回复')];
+  await h.recap();
+  s.settings.storyRecapKeepTurns = 3;
+  await s.runStoryRecap();
+  assert.equal(s.storyRecap.value.coversThroughTurn, 1);
+  assert.equal(s.storyRecap.value.coversWechatCount, 2);
+  const material = requests[0].messages[1].content;
+  assert.match(material, /RP正文2[\s\S]+旧微信回复/);
+  assert.doesNotMatch(material, /RP正文[3-6]|新微信|同轮连发/);
+  assert.equal(s.buildStoryRecapMessages().length, 1);
+  s.settings.storyRecapKeepTurns = 1;
+  s.settings.autoRecapTokenLimit = 100;
+  await s.maybeRunAutomaticStoryRecap({ inputTokens: 200 });
+  assert.equal(s.storyRecap.value.coversThroughTurn, 3);
+  assert.equal(s.storyRecap.value.coversWechatCount, 5);
+  const increment = requests[1].messages[1].content;
+  assert.match(increment, /RP正文3[\s\S]+新微信甲[\s\S]+同轮连发[\s\S]+同轮回复[\s\S]+RP正文4/);
+  assert.doesNotMatch(increment, /RP正文[12]|旧微信|新微信乙/);
+});
+
+test('编辑所选提要并删除中段及最近段，保留其余提要、原文和压缩切点', async () => {
+  const h = harness(), { s, requests, stored } = h;
+  s.buildConversationTurnSnapshot = () => ({ turns: Array.from({ length: s.chatHistory.value.length / 2 }, (_, index) =>
+    ({ turn: index + 1, sourceIndexes: [index * 2, index * 2 + 1] })) });
+  await h.recap();
+  for (const text of ['第一段原文', '第二段原文', '第三段原文']) {
+    s.chatHistory.value.push({ role: 'user', content: text }, { role: 'assistant', content: text + '回应' });
+    await s.runStoryRecap();
+    assert.equal(requests.at(-1).messages[1].content.split('段原文').length, 3, '每次手动压缩只发送一轮');
+  }
+  s.recapPreviewIndex.value = 0;
+  s.startRecapEdit();
+  s.recapEditDraft.value = '2025.03.05\n线索：修正内容\n\n本段修正提要';
+  await s.saveRecapEdit();
+  assert.match(s.getStoryRecapText(), /本段修正提要/);
+  let confirm;
+  s.confirmAction = (_, callback) => { confirm = callback; };
+  for (const index of [1, 1]) {
+    s.recapPreviewIndex.value = index;
+    s.deleteRecapSegment();
+    await confirm();
+  }
+  const saved = stored.get('story_recap/fixture');
+  assert.equal(saved.segments.length, 1);
+  assert.equal(saved.coversThroughTurn, 3);
+  assert.match(saved.segments[0].text, /本段修正提要/);
+  assert.deepEqual(Array.from(s.buildSegmentedRecapContext().rpOrder.keys()), [2, 3, 4, 5]);
+  s.chatHistory.value.push({ role: 'user', content: '第四段原文' }, { role: 'assistant', content: '新回应' });
+  await s.runStoryRecap();
+  assert.match(requests.at(-1).messages[1].content, /第四段原文/);
+  assert.doesNotMatch(requests.at(-1).messages[1].content, /第一段|第二段|第三段|本段修正提要/);
+  assert.equal(stored.get('story_recap/fixture').segments[1].fromTurn, 3);
 });
 
 test('剧情规划不再要求推断玩家真实需求，变量更新同样要求行动来源', () => {

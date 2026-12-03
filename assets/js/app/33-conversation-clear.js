@@ -120,9 +120,7 @@
                     ? __s.trimClassicMemoriesToTurn(__s.classicMemories.value, firstRemovedTurn - 1)
                     : __s.classicMemories.value;
                 const keptWechat = plan.timeline.filter(item => item.channel === 'wechat' && item.role !== 'system').length;
-                const recapAffected = mode === 'all' || (firstRemovedTurn && firstRemovedTurn <= Number(recap?.coversThroughTurn))
-                    || keptWechat < Number(recap?.coversWechatCount);
-                const nextRecap = recapAffected ? null : recap;
+                const nextRecap = mode === 'all' ? null : __s.trimStoryRecap(recap, firstRemovedTurn ? firstRemovedTurn - 1 : Infinity, keptWechat);
                 // 成功落盘后才替换界面；主事务失败时保留原记录，允许重试。
                 await window.RPHubStorage.setScopedStoredValues(scope, {
                     chat: plan.history, classic_memories: memories, wechat_timeline: plan.timeline,

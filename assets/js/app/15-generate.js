@@ -76,6 +76,7 @@
             // 切角色/分支的 watcher 异步读提要；组装覆盖范围和工具前必须等本作用域加载完成。
             try {
                 await __s.ensureStoryRecapLoaded?.();
+                if (__s.storyRecap?.value?.timelineCut) await __s.ensureWechatTimelineLoaded?.(false, true);
                 assertRequest();
             } catch (error) {
                 if (__s.abortController.value === generationController) {
@@ -276,7 +277,12 @@
             }
 
             // 记忆压缩：一次总结替换旧 AI 消息；二次总结合并每五轮中有效的记忆。
-            let chatHistoryForContext = postprocessedChatHistory.map((message, index) => ({
+            const segmentedRecap = __s.buildSegmentedRecapContext?.();
+            const contextHistory = segmentedRecap ? __s.getPostprocessedChatMessages(__s.chatHistory.value.map((message, index) => (
+                message !== continuationTargetMessage && segmentedRecap.rpOrder.has(index)
+                    ? { ...message, _preventContextMerge: true } : null
+            )), { includeSystem: false }) : postprocessedChatHistory;
+            let chatHistoryForContext = contextHistory.map((message, index) => ({
                 ...message,
                 _contextFloor: index + 1
             }));
@@ -284,7 +290,8 @@
 
             // 前情提要（上下文压缩）：被覆盖的老轮次从上下文剔除——它们的原文和对应的
             // per-turn 记忆一起消失，改由提要代表（避免「弄没」也避免「多一份」）。
-            const recapCoverage = __s.recapCoverageRange ? __s.recapCoverageRange() : null;
+            const recapCoverage = segmentedRecap ? null : __s.recapCoverageRange?.();
+            const preserveRecapTail = __s.storyRecap?.value?.timelineCut === true;
             if (recapCoverage && recapCoverage.rpMaxIndex >= 0) {
                 chatHistoryForContext = chatHistoryForContext.filter((message) =>
                     !(Array.isArray(message._sourceIndexes)
@@ -292,7 +299,7 @@
                         && message._sourceIndexes.every(index => index <= recapCoverage.rpMaxIndex)));
             }
 
-            if (__s.memorySettings.enabled
+            if (!preserveRecapTail && __s.memorySettings.enabled
                 && __s.classicMemories.value.length > 0) {
                 const candidateCount = Math.max(0, chatHistoryForContext.length - __s.memorySettings.summaryKeepFloors);
                 if (candidateCount > 0) {
@@ -364,8 +371,8 @@
                 }
             }
 
-            // 前情提要：摘要 + 最近 RP/微信原文各自成一条独立背景消息，插在聊天记录之前。
-            const recapMessages = __s.buildStoryRecapMessages ? __s.buildStoryRecapMessages() : [];
+            // 前情提要插在未覆盖的聊天记录之前。
+            const recapMessages = segmentedRecap ? [] : (__s.buildStoryRecapMessages?.() || []);
             if (recapMessages.length) {
                 chatHistoryForContext = [...recapMessages, ...chatHistoryForContext];
             }
@@ -439,7 +446,7 @@
                 })
             }));
             // 微信 ↔ RP 衔接：若从上次 RP 之后又在微信聊过，把这段改写成剧情附到最新用户消息。
-            messages = __s.appendWechatDigestToMessages(messages);
+            messages = __s.appendWechatDigestToMessages(messages, segmentedRecap);
 
             let generatedAssistantMessageId = null;
             let assistantMessage = null;
@@ -530,7 +537,7 @@
 
             try {
                 // 召回与主请求共用取消处理，避免停止时遗漏状态和计时器的清理。
-                if (__s.memorySettings.enabled && __s.memorySettings.mode === __s.MEMORY_MODE_ENHANCED) {
+                if (!preserveRecapTail && __s.memorySettings.enabled && __s.memorySettings.mode === __s.MEMORY_MODE_ENHANCED) {
                     const recalled = await __s.selectEnhancedMemories(requestSignal);
                     messages = appendEnhancedMemoryRecall(messages, recalled);
                 }

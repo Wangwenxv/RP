@@ -1,11 +1,22 @@
 // Real Vue / Edge / IndexedDB, fixture API only: compressed history, request logs, search/read and clearing.
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path'), http = require('node:http');
 const { chromium } = require('playwright-core');
-const ROOT = path.resolve(__dirname, '../..'), OUT = path.join(ROOT, '.refactor-tmp/history-retrieval');
+const ROOT = path.resolve(__dirname, '../..'), OUT = path.join(ROOT, 'tmp/history-retrieval');
+const recapDateAndCues = '2025.03.11\n线索：钥匙、雨伞、周五归还\n\n';
+const dailyRecap = recapDateAndCues + '钥匙与雨伞借用事件的概要。';
 const requests = [], logs = [], logJobs = [], errors = []; let browser, page, stage = 'rp', checks = 0;
+let interruptRecap = false;
+let progressResponse;
+const recapEvent = choice => `data: ${JSON.stringify({ choices: [choice] })}\n\n`;
 const check = (label, value) => { assert.ok(value, label); checks++; console.log('PASS ' + label); };
 const server = http.createServer((req, res) => {
   const name = req.url.split('?')[0] === '/' ? '/index.html' : req.url.split('?')[0], file = path.resolve(ROOT, '.' + decodeURIComponent(name));
+  if (name === '/recap-progress/v1/chat/completions' && req.method === 'POST') {
+    req.resume();
+    progressResponse = res;
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' }).flushHeaders();
+    return;
+  }
   if (!file.startsWith(ROOT + path.sep) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.writeHead(404).end(); return; }
   res.setHeader('Content-Type', ({ '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' })[path.extname(file)] || 'application/octet-stream'); fs.createReadStream(file).pipe(res);
 });
@@ -29,6 +40,11 @@ const server = http.createServer((req, res) => {
     const read = values.find(result => typeof result.text === 'string' && result.recordId);
     let message = { role: 'assistant', content: '继续此刻的剧情。' };
     const call = (name, args) => ({ role: 'assistant', content: '', tool_calls: [{ id: `history-${requests.length}`, type: 'function', function: { name, arguments: JSON.stringify(args) } }] });
+    if (body.messages[0]?.content.includes('上下文压缩器') && body.stream) {
+      const start = recapEvent({ delta: { content: recapDateAndCues + '钥匙与雨伞' } });
+      const end = recapEvent({ delta: { content: '借用事件的概要。' }, finish_reason: 'stop' }) + 'data: [DONE]\n\n';
+      return route.fulfill({ contentType: 'text/event-stream', body: start + (interruptRecap ? '' : end) });
+    }
     if (body.model === 'summary-test') message.content = '钥匙与雨伞借用事件的概要。';
     else if (['rp', 'wechat'].includes(stage)) {
       if (!found) message = call('tool_search_history', { query: stage === 'rp' ? '钥匙' : '雨伞', channel: stage === 'rp' ? 'rp' : 'wechat' });
@@ -47,8 +63,7 @@ const server = http.createServer((req, res) => {
     app.showUserSetupModal = false; s.user.name = '陈璃';
     s.characters.value.push({ uuid: 'history-fixture', name: '苏祈雪', first_mes: '开场', wechatEnabled: true, wechatSpeed: 'fast' });
     await app.selectCharacter(0, false, { silent: true });
-    await s.ensureStoryRecapLoaded(); await s.ensureRecapKeepSettingsLoaded();
-    await s.setRecapKeepSettings({ rpTurns: 0, wechatCount: 0 });
+    await s.ensureStoryRecapLoaded();
     Object.assign(s.settings, { apiUrl: 'https://mock.local/v1', apiKey: 'fixture-secret', model: 'rp-test', stream: false, uiTemplateEnabled: false });
     Object.assign(s.memorySettings, { enabled: true, mode: 'classic', classicModel: 'summary-test', summaryKeepFloors: 4 });
     s.presets.value = []; s.worldInfo.value = []; s.activeTools.value.forEach(tool => { tool.enabled = false; });
@@ -102,15 +117,121 @@ const server = http.createServer((req, res) => {
   check('微信提要不冠玩家姓名，也不发送内部来源标记', requests[beforeWechat].messages.some(message => message.content.includes('【前情提要｜') && !Object.hasOwn(message, 'name')
     && !Object.hasOwn(message, '_contextOrigin') && !Object.hasOwn(message, '_preventContextMerge')));
   check('微信也可从压缩前原文核对，三个请求完成后正常发气泡', requests.length === beforeWechat + 3 && requests.at(-1).messages.some(message => message.role === 'tool' && message.content.includes('没有答应去你家')) && await page.evaluate(() => window.__APP_PROXY__.wechatTimeline.at(-1).content === '只是借伞，我记得。'));
-  await page.evaluate(async () => { await window.__APP_PROXY__.closeWechat(); await window.__APP_PROXY__.runStoryRecap(); });
-  const summary = requests.at(-1); check('开记忆后提要仍使用完整原文，含编号与否定条件，未使用MEMORY_SHORT替代', summary.model === 'summary-test' && JSON.stringify(summary.messages).includes('K731') && JSON.stringify(summary.messages).includes('没有答应留宿') && !JSON.stringify(summary.messages).includes('MEMORY_SHORT'));
+  await page.evaluate(async () => {
+    const app = window.__APP_PROXY__;
+    await app.closeWechat(); app.currentView = 'chat'; app.showChatModelSelector = true;
+    app.availableModels = [{ id: 'recap-test', object: 'model' }];
+  });
+  const panel = page.locator('#chat-quick-panel');
+  const keepTurns = panel.getByRole('spinbutton', { name: '保留最近对话轮数（RP 和微信合计）' });
+  await keepTurns.fill('2');
+  const recapPicker = panel.getByRole('button', { name: '选择压缩模型' });
+  check('旧设置默认跟随聊天模型', await recapPicker.textContent().then(value => value.includes('跟随当前聊天模型')));
+  await recapPicker.click();
+  await page.getByRole('dialog', { name: '选择模型' }).getByRole('button', { name: 'recap-test', exact: true }).click();
+  await page.waitForFunction(async () => (await window.RPHubStorage.getStoredValue('settings'))?.storyRecapModel === 'recap-test');
+  check('压缩模型独立保存，聊天和记忆模型保留各自选择', await page.evaluate(() => {
+    const app = window.__APP_PROXY__;
+    return app.settings.model === 'rp-test' && app.memorySettings.classicModel === 'summary-test';
+  }));
+  const beforeRecap = requests.length;
+  await page.evaluate(() => window.__HISTORY_SCOPE__.replaceStoryRecap(null));
+  await panel.getByRole('button', { name: /压缩上下文/ }).click();
+  await page.waitForFunction(() => !window.__APP_PROXY__.isRecapGenerating);
+  const summary = requests.at(-1); check('快捷面板使用独立模型流式压缩，素材含编号和否定条件', requests.length === beforeRecap + 1 && summary.model === 'recap-test' && summary.stream === true && !Object.hasOwn(summary, 'max_tokens') && JSON.stringify(summary.messages).includes('K731') && JSON.stringify(summary.messages).includes('没有答应留宿') && !JSON.stringify(summary.messages).includes('MEMORY_SHORT'));
   await Promise.all(logJobs); check('前情提要请求也有相同messages调试快照', JSON.stringify(logs.at(-1).messages) === JSON.stringify(summary.messages));
-  await page.evaluate(() => { const app = window.__APP_PROXY__; app.currentView = 'chat'; app.showChatModelSelector = true; });
+  const completed = await page.evaluate(() => window.RPHubStorage.getScopedStoredValue('story_recap', 'history-fixture'));
+  await page.evaluate(() => { window.__APP_PROXY__.settings.storyRecapKeepTurns = 0; });
+  interruptRecap = true;
+  await page.evaluate(() => window.__APP_PROXY__.runStoryRecap());
+  interruptRecap = false;
+  check('流式提要完整保存日期、线索和正文，断流时保留原提要和切点', completed?.segments[0]?.text === dailyRecap
+    && JSON.stringify(await page.evaluate(() => window.RPHubStorage.getScopedStoredValue('story_recap', 'history-fixture'))) === JSON.stringify(completed));
+
+  const previousApiUrl = await page.evaluate(() => {
+    const settings = window.__APP_PROXY__.settings;
+    const previous = settings.apiUrl;
+    settings.apiUrl = `${location.origin}/recap-progress`;
+    return previous;
+  });
+  const attached = page.waitForResponse('**/recap-progress/v1/chat/completions');
+  await panel.getByRole('button', { name: /压缩上下文/ }).click();
+  await attached;
+  await panel.getByRole('button', { name: '关闭快捷面板' }).click();
+  const recapStatus = page.locator('#story-recap-status');
+  check('关掉快捷面板仍看得到压缩进度，首包之前提示等待响应', await recapStatus.getByText('等待压缩模型响应…').isVisible());
+  const nativeReasoning = '原生推理探针';
+  const inlineReasoning = '行内推理探针';
+  progressResponse.write(recapEvent({ delta: { reasoning_content: nativeReasoning } }));
+  await recapStatus.getByText('压缩模型正在思考…').waitFor();
+  await recapStatus.getByRole('button', { name: '查看压缩输出' }).click();
+  const preview = page.getByRole('dialog', { name: '前情提要' });
+  const thinking = preview.getByRole('button', { name: 'Thinking' });
+  const reasoningPane = preview.locator('#story-recap-reasoning');
+  check('原生推理实时显示在 Thinking 卡片，正文仍在等待', await preview.getByText('等待提要正文…').isVisible()
+    && await reasoningPane.isVisible() && await reasoningPane.textContent() === nativeReasoning);
+  const partial = recapDateAndCues + '钥匙与雨伞';
+  progressResponse.write(recapEvent({ delta: { content: `<think>${inlineReasoning}</think>` + partial } }));
+  await preview.getByText('正在接收压缩输出… · 预览').waitFor();
+  const previewBody = preview.locator('[data-recap-body]');
+  check('开始输出正文时自动折叠 Thinking，正文完整保留换行', await previewBody.textContent() === partial
+    && await thinking.getAttribute('aria-expanded') === 'false');
+  await thinking.click();
+  const combinedReasoning = `${nativeReasoning}\n\n${inlineReasoning}`;
+  check('展开可看原生和行内推理', await reasoningPane.isVisible() && await reasoningPane.textContent() === combinedReasoning);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const previewBox = await preview.boundingBox();
+  check('手机上预览不超出视口', previewBox.x >= 0 && previewBox.x + previewBox.width <= 390);
+  await page.screenshot({ path: path.join(OUT, 'recap-live-preview.png'), animations: 'disabled' });
+  progressResponse.end(recapEvent({ delta: { content: '借用事件的概要。' }, finish_reason: 'stop' }) + 'data: [DONE]\n\n');
+  await recapStatus.waitFor({ state: 'hidden' });
+  check('压缩完成后同一窗口展示已保存提要', await previewBody.textContent() === dailyRecap && await preview.getByText(/本段覆盖/).isVisible());
+  check('思考独立落盘，RP 和微信共用的提要消息仅有正文', await page.evaluate(async ({ reasoning, scope }) => {
+    const storedRecap = await window.RPHubStorage.getScopedStoredValue('story_recap', scope);
+    return storedRecap.segments.at(-1).reasoning === reasoning && !window.__HISTORY_SCOPE__.buildStoryRecapMessages()
+      .some(message => message.content.includes('推理探针'));
+  }, { reasoning: combinedReasoning, scope: 'history-fixture' }));
+  await preview.getByRole('button', { name: '关闭前情提要' }).press('Escape');
+  await preview.waitFor({ state: 'hidden' });
+  const interrupted = page.waitForResponse('**/recap-progress/v1/chat/completions');
+  await page.evaluate(() => {
+    const app = window.__APP_PROXY__;
+    app.chatHistory.push({ id: 'interrupt-user', role: 'user', content: '故障测试新输入' }, { id: 'interrupt-assistant', role: 'assistant', content: '故障测试新回复' });
+    void app.runStoryRecap();
+  });
+  await interrupted;
+  await recapStatus.getByRole('button', { name: '查看压缩输出' }).click();
+  progressResponse.write(recapEvent({ delta: { content: '<think>本次未完成的推理' } }));
+  await preview.getByText('压缩模型正在思考… · 预览').waitFor();
+  check('仅返回行内思考时也能流式查看', await reasoningPane.textContent() === '本次未完成的推理');
+  progressResponse.write(recapEvent({ delta: { content: '</think>本次未完成的提要' } }));
+  await preview.getByText('正在接收压缩输出… · 预览').waitFor();
+  progressResponse.end();
+  await preview.getByText('压缩失败，显示上次保存的提要').waitFor();
+  check('预览中断后回到旧提要并明确提示失败', await previewBody.textContent() === dailyRecap);
+  await preview.getByRole('button', { name: '关闭前情提要' }).click();
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.evaluate(async apiUrl => {
+    const app = window.__APP_PROXY__; app.settings.apiUrl = apiUrl;
+    await window.__HISTORY_SCOPE__.ensureStoryRecapLoaded(true);
+    app.showChatModelSelector = true;
+  }, previousApiUrl);
+  await panel.getByRole('button', { name: '查看前情提要' }).click();
+  check('快捷面板可以单独打开已保存的前情提要', await previewBody.textContent() === dailyRecap);
+  await thinking.click();
+  check('重新载入后仍可展开查看上次完整思考', await reasoningPane.textContent() === combinedReasoning);
+  await preview.getByRole('button', { name: '关闭前情提要' }).click();
+  await panel.getByRole('button', { name: '恢复跟随' }).click();
+  await page.waitForFunction(() => window.__APP_PROXY__.settings.storyRecapModel === '');
+  check('恢复跟随切回当前聊天模型', await recapPicker.getAttribute('title') === 'rp-test');
   const debugToggle = page.getByRole('checkbox', { name: '模型请求调试' });
   await debugToggle.locator('..').scrollIntoViewIfNeeded();
   await page.screenshot({ path: path.join(OUT, 'debug-desktop.png'), animations: 'disabled' });
   await page.setViewportSize({ width: 390, height: 844 }); await debugToggle.locator('..').scrollIntoViewIfNeeded();
   check('请求调试开关沿用原快捷面板，在手机视口内', await debugToggle.locator('..').evaluate(el => { const r = el.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; }));
+  await recapPicker.scrollIntoViewIfNeeded();
+  const modelRow = await recapPicker.boundingBox(), keepRow = await keepTurns.boundingBox();
+  check('手机快捷面板的压缩模型与轮数输入在视口内', [modelRow, keepRow].every(box => box && box.x >= 0 && box.x + box.width <= 390));
   await page.screenshot({ path: path.join(OUT, 'debug-mobile.png'), animations: 'disabled' });
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.evaluate(() => { window.__APP_PROXY__.showChatModelSelector = false; });
@@ -123,11 +244,126 @@ const server = http.createServer((req, res) => {
   stage = 'plain'; const beforeLogs = logs.length;
   await page.evaluate(async () => { const s = window.__HISTORY_SCOPE__, app = window.__APP_PROXY__; s.settings.debugModelRequests = false; s.settings.historyRetrievalEnabled = false; app.currentView = 'chat'; app.userInput = '关闭调试后的新请求'; await app.sendMessage(); });
   await Promise.all(logJobs); check('关闭两个开关后不记录请求、也不下发原文检索工具', logs.length === beforeLogs && !requests.at(-1).tools?.some(tool => tool.function.name.includes('_history')));
-  await page.evaluate(async () => { const s = window.__HISTORY_SCOPE__, app = window.__APP_PROXY__; s.settings.historyRetrievalEnabled = true; await app.clearChat(); });
+
+  const beforeMixed = requests.length;
+  await page.evaluate(async () => {
+    const s = window.__HISTORY_SCOPE__, app = window.__APP_PROXY__;
+    s.settings.storyRecapKeepTurns = 3;
+    s.replaceStoryRecap(null);
+    s.memorySettings.summaryKeepFloors = 0;
+    s.chatHistory.value = [{ id: 'old-u', role: 'user', content: '旧剧情探针' }, { id: 'old-a', role: 'assistant', content: '旧回复探针' },
+      { id: 'new-u', role: 'user', content: '保留剧情原文' }, { id: 'new-a', role: 'assistant', content: '保留RP角色原话' }];
+    s.classicMemories.value = [{ id: 'tail-memory', turn: 2, classicMemory: true, summary: 'TAIL_INSTEAD', sourceUserIds: ['new-u'], sourceAssistantIds: ['new-a'] }];
+    s.replaceWechatTimeline([
+      { channel: 'rp', rpIndex: 0, rpMsgId: 'old-u' }, { channel: 'rp', rpIndex: 1, rpMsgId: 'old-a' },
+      { id: 'retained-w1', channel: 'wechat', role: 'user', type: 'text', content: '保留第一段微信' },
+      { id: 'retained-a1', channel: 'wechat', role: 'assistant', type: 'text', content: '保留第一段微信回复' },
+      { channel: 'rp', rpIndex: 2, rpMsgId: 'new-u' }, { channel: 'rp', rpIndex: 3, rpMsgId: 'new-a' },
+      { id: 'retained-w2', channel: 'wechat', role: 'user', type: 'text', content: '保留第二段微信' },
+      { id: 'retained-a2', channel: 'wechat', role: 'assistant', type: 'text', content: '保留第二段微信回复' }
+    ]);
+    await app.runStoryRecap();
+    app.userInput = '原文保留之后的RP'; await app.sendMessage();
+  });
+  const [mixedRecap, mixedRp] = requests.slice(beforeMixed);
+  check('统一切点只把旧剧情交给压缩模型', /旧剧情探针/.test(JSON.stringify(mixedRecap.messages)) && !/保留第|保留剧情原文/.test(JSON.stringify(mixedRecap.messages)));
+  const followsRetainedTimeline = request => {
+    const text = request.messages.map(message => message.content).join('\n');
+    return text.includes(dailyRecap)
+      && /【前情提要｜[\s\S]*保留第一段微信[\s\S]*保留RP角色原话[\s\S]*保留第二段微信/.test(text)
+      && !/旧剧情探针|TAIL_INSTEAD/.test(text) && text.split('保留RP角色原话').length === 2;
+  };
+  check('RP 请求按提要 → 微信 → RP → 微信注入，近期原话只出现一次', followsRetainedTimeline(mixedRp));
+  stage = 'wechat-clear'; const beforeMixedWechat = requests.length;
+  await page.evaluate(async () => { const app = window.__APP_PROXY__; await app.openWechat(); app.wechatInput = '原文保留之后的微信'; await app.sendWechatMessage(); });
+  check('微信请求按同一时间线注入提要与未压缩原文', followsRetainedTimeline(requests[beforeMixedWechat]));
+
+  const { jsonl, fileName } = await page.evaluate(async () => {
+    const s = window.__HISTORY_SCOPE__, app = window.__APP_PROXY__;
+    await app.closeWechat();
+    s.settings.autoRecapTokenLimit = 50000;
+    const createUrl = URL.createObjectURL;
+    let exportedBlob, fileName;
+    URL.createObjectURL = blob => { exportedBlob = blob; return createUrl.call(URL, blob); };
+    const captureDownload = event => {
+      if (!event.target.download?.endsWith('.jsonl')) return;
+      event.preventDefault();
+      fileName = event.target.download;
+    };
+    document.addEventListener('click', captureDownload, true);
+    try { await s.exportCharacterChat(s.currentCharacterIndex.value); }
+    finally {
+      URL.createObjectURL = createUrl;
+      document.removeEventListener('click', captureDownload, true);
+    }
+    return { jsonl: await exportedBlob.text(), fileName };
+  });
+  const [manifest, branch] = jsonl.trim().split('\n').map(line => JSON.parse(line));
+  check('单角色 JSONL 同时保存已压缩原文、提要与切点', fileName.endsWith('_全部分支_chat.jsonl') && manifest.version === 2
+    && branch.storyRecap?.timelineCut === true && branch.storyRecap.coversThroughTurn === 1
+    && branch.messages.some(message => message.content === '旧剧情探针'));
+  await page.evaluate(async ({ jsonl, fileName }) => {
+    const s = window.__HISTORY_SCOPE__, app = window.__APP_PROXY__;
+    s.settings.autoRecapTokenLimit = 0;
+    s.characters.value.push({ uuid: 'history-import-fixture', name: '苏祈雪迁移', first_mes: '开场', wechatEnabled: true, wechatSpeed: 'fast' });
+    await app.selectCharacter(s.characters.value.length - 1, false, { silent: true });
+    s.importCharacter({ target: { files: [new File([jsonl], fileName)] } });
+  }, { jsonl, fileName });
+  await page.waitForFunction(() => window.__APP_PROXY__.storyRecap?.timelineCut === true && !window.__APP_PROXY__.isConversationClearing);
+  const restored = await page.evaluate(async () => ({
+    recap: await window.RPHubStorage.getScopedStoredValue('story_recap', 'history-import-fixture'),
+    auto: window.__APP_PROXY__.settings.autoRecapTokenLimit
+  }));
+  check('导入另一角色后恢复同一份前情提要，自动阈值使用导入环境的设置', JSON.stringify(restored.recap) === JSON.stringify(branch.storyRecap) && restored.auto === 0);
+  stage = 'plain'; const beforeRestored = requests.length;
+  await page.evaluate(async () => { const app = window.__APP_PROXY__; app.userInput = '导入后继续RP'; await app.sendMessage(); });
+  check('导入后的首个 RP 请求立即使用原切点', followsRetainedTimeline(requests[beforeRestored]));
+  const beforeAuto = requests.length;
+  await page.evaluate(async () => {
+    const app = window.__APP_PROXY__; app.settings.autoRecapTokenLimit = 1;
+    app.userInput = '导入后触发增量压缩'; await app.sendMessage();
+  });
+  const automatic = requests.slice(beforeAuto).find(request => request.messages[0].content.includes('上下文压缩器'));
+  check('重新开启自动压缩后，从导入切点追加独立流式提要', automatic?.stream === true
+    && !automatic.messages.some(message => /钥匙与雨伞借用事件的概要|旧剧情探针/.test(message.content))
+    && await page.evaluate(() => window.__APP_PROXY__.storyRecap.segments.length === 2));
+
+  await page.evaluate(async () => {
+    const app = window.__APP_PROXY__;
+    app.settings.autoRecapTokenLimit = 0; app.settings.storyRecapKeepTurns = 0;
+    await app.runStoryRecap(); app.showChatModelSelector = true;
+  });
+  await panel.getByRole('button', { name: '查看前情提要' }).click();
+  const segmentPicker = preview.getByRole('combobox', { name: '提要段落' });
+  await segmentPicker.selectOption('0');
+  await preview.getByRole('button', { name: '编辑本段' }).click();
+  const corrected = '2025.03.11\n线索：修正后的约定\n\n第一段修正提要';
+  await preview.getByRole('textbox', { name: '编辑本段提要' }).fill(corrected);
+  await preview.getByRole('button', { name: '保存修改' }).click();
+  await preview.getByText('第一段修正提要', { exact: false }).waitFor();
+  check('可逐段编辑并保留另外两段', await previewBody.textContent() === corrected
+    && await page.evaluate(() => window.__APP_PROXY__.storyRecap.segments.length === 3));
+  await segmentPicker.selectOption('1');
+  await preview.getByRole('button', { name: '删除本段' }).click();
+  await page.getByRole('button', { name: '确认', exact: true }).click();
+  await page.waitForFunction(() => window.__APP_PROXY__.storyRecap.segments.length === 2);
+  const gapRp = requests.length;
+  await page.evaluate(async () => { const app = window.__APP_PROXY__; app.showChatModelSelector = false; app.userInput = '删除第二段后继续 RP'; await app.sendMessage(); });
+  const gapOrder = request => {
+    const content = request.messages.map(message => message.content).join('\n');
+    return /第一段修正提要[\s\S]*保留第一段微信[\s\S]*保留RP角色原话[\s\S]*钥匙与雨伞借用事件的概要/.test(content)
+      && !content.includes('旧剧情探针');
+  };
+  check('删除中间一段后 RP 按原顺序带入修正提要、恢复原文及后段提要', gapOrder(requests[gapRp]));
+  stage = 'wechat-clear'; const gapWx = requests.length;
+  await page.evaluate(async () => { const app = window.__APP_PROXY__; await app.openWechat(); app.wechatInput = '删除第二段后继续微信'; await app.sendWechatMessage(); await app.closeWechat(); });
+  check('微信也按同一顺序恢复被删提要的原文', gapOrder(requests[gapWx]));
+
+  await page.evaluate(async () => { const app = window.__APP_PROXY__; app.settings.autoRecapTokenLimit = 0; app.settings.historyRetrievalEnabled = true; await app.clearChat(); });
   await page.getByRole('button', { name: /清空全部 RP/ }).click(); await page.waitForFunction(() => !window.__APP_PROXY__.showConversationClear);
   stage = 'wechat-clear';
   await page.evaluate(async () => { const app = window.__APP_PROXY__; await app.openWechat(); app.wechatInput = '清空后的新话题'; await app.sendWechatMessage(); });
   check('清空后无旧原文/摘要，也不再下发无历史的检索工具', !/K731|RECAP_SHORT|没有答应留宿|MEMORY_SHORT/.test(JSON.stringify(requests.at(-1))) && !requests.at(-1).tools?.some(tool => tool.function.name.includes('_history')));
   check('0 JavaScript异常', errors.length === 0); console.log(`${checks}/${checks} passed`);
 })().catch(async error => { console.error(error); console.error({ errors, requestCount: requests.length }); fs.writeFileSync(path.join(OUT, 'requests.json'), JSON.stringify(requests, null, 2)); if (page) await page.screenshot({ path: path.join(OUT, 'failure.png') }); process.exitCode = 1; })
-  .finally(async () => { await browser?.close(); server.close(); });
+  .finally(async () => { progressResponse?.destroy(); await browser?.close(); server.close(); });

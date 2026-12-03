@@ -71,14 +71,27 @@ test('调试console报错不会阻断模型请求，日志区分总结类型', a
 });
 
 const summaryOf = h => JSON.parse(h.logs.find(args => String(args[0]).startsWith('[模型输出摘要]'))[0].slice('[模型输出摘要] '.length));
-function sse(events) {
-  const bytes = new TextEncoder().encode(events.map(event => 'data: ' + JSON.stringify(event) + '\r\n\r\n').join('') + 'data: [DONE]\r\n\r\n');
+function sse(events, done = true) {
+  const bytes = new TextEncoder().encode(events.map(event => 'data: ' + JSON.stringify(event) + '\r\n\r\n').join('') + (done ? 'data: [DONE]\r\n\r\n' : ''));
   return new Response(new ReadableStream({ start(controller) {
     // Split UTF-8 characters and SSE boundaries to exercise the wire parser.
     for (let i = 0; i < bytes.length; i += 7) controller.enqueue(bytes.slice(i, i + 7));
     controller.close();
   } }), { headers: { 'Content-Type': 'text/event-stream' } });
 }
+
+test('需要完整流时，以 DONE 或 finish_reason 确认结束，并兼容整包 JSON', async () => {
+  const request = { ...options(), stream: true, requireStreamEnd: true };
+  const first = { choices: [{ delta: { content: '前半段' } }] };
+  const last = { choices: [{ delta: { content: '后半段' }, finish_reason: 'stop' }] };
+  const incomplete = harness(() => sse([first], false));
+  await assert.rejects(incomplete.api.requestChatCompletion(request), /未收到结束标记/);
+  for (const [events, done] of [[[first], true], [[first, last], false]]) {
+    const h = harness(() => sse(events, done));
+    assert.equal((await h.api.requestChatCompletion(request)).content, events.length === 2 ? '前半段后半段' : '前半段');
+  }
+  assert.equal((await harness().api.requestChatCompletion(request)).content, '好的');
+});
 
 test('流式思考、工具参数与实际请求按同一ID配对，正文不混入思考', async () => {
   const h = harness(() => sse([

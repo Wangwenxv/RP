@@ -308,7 +308,7 @@
             if (!char) return;
 
             try {
-                if (__s.isConversationClearing.value || __s.isConversationBusy.value || __s.isWechatGenerating.value
+                if (__s.isConversationClearing.value || __s.isConversationBusy.value || __s.isRecapGenerating.value || __s.isWechatGenerating.value
                     || __s.isWechatMediaPreparing.value || __s.fullBackupBusy?.value || __s.storyBranchSwitching.value || __s.switchingCharacterIndex.value >= 0) throw new Error('请等待生成、附件处理或切换完成后导出');
                 if (!getMainDb()) await initDB();
                 const isCurrentCharacter = __s.currentCharacterIndex.value === index;

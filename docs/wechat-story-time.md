@@ -63,7 +63,7 @@
 | `assets/js/wechat-protocol.js` | 注入时间规则，归一化各消息类型时保留 `sendAt` / `delayMinutes` |
 | `assets/js/app/25-wechat.js` | 发送时间选择、消息写入、回复时间确定、合并历史、RP 回灌、沉默间隔、前端分隔与作用域 |
 | `assets/js/app/27-wechat-media.js` | 相册发送使用同一选择，媒体准备/任务恢复保留确定的时间 |
-| `assets/js/app/26-recap.js` | 压缩素材与保留微信原文同样按时间分组，裁剪后的首条重新补时间头 |
+| `assets/js/app/26-recap.js` | 裁剪后的首条重新补时间头。生成按天提要时，微信日期只读 `storyAt`，缺失时由原文的明确时间关系提供依据；旧提要的保留窗口继续兼容 `ts` 显示 |
 | `index.html` / `assets/css/wechat.css` / `assets/js/app.js` | 原风格时间按钮、选择弹窗、模板暴露 |
 
 加载顺序新增 `wechat-time.js` → `wechat-protocol.js`，均在应用模块前。单元测试里直接加载 25 模块的 VM 也必须先加载时间服务。独立协议测试未加载时间服务时仍兼容旧格式。

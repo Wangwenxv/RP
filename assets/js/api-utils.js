@@ -413,6 +413,9 @@
                     // 兼容缺失最后换行的完整 JSON；损坏 JSON 必须报错，不能伪装成功。
                     if (!done) { readLine(buffer.replace(/\r$/, '')); dispatch(); }
                     if (!receivedPayload) throw new Error('API 未返回有效的模型响应');
+                    if (options.requireStreamEnd && !done && !result.finishReason) {
+                        throw new Error('流式输出中断，未收到结束标记');
+                    }
                     return finish();
                 } finally {
                     clearInterval(interval);

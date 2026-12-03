@@ -704,6 +704,9 @@ test('RP 回灌、摘要素材和保留原文携带行为记录，消息覆盖�
   assert.ok(material.every(line => line.includes('未发送消息的行为记录')));
   h.state.storyRecap.value = { text: '摘要', coversThroughTurn: 0, coversWechatCount: 2, keepWechatCount: 2 };
   assert.ok(h.state.buildRecapRecentWechatText().includes('手机静音'));
+  h.state.settings.storyRecapKeepTurns = 1;
+  assert.equal(h.state.computeRecapCoverage().coversWechatCount, 1, '两次有独立空回结果，属于两轮');
+  h.state.settings.storyRecapKeepTurns = 0;
   assert.equal(h.state.computeRecapCoverage().coversWechatCount, 2);
 });
 

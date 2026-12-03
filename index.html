@@ -839,6 +839,14 @@
                                 </div>
                             </div>
                         </transition>
+                        <div v-if="isRecapGenerating" id="story-recap-status"
+                            class="mx-1 mb-2 flex items-center gap-2 rounded-xl border border-primary-200/70 bg-primary-50/80 px-3 py-1.5 text-xs font-medium text-primary-700">
+                            <span aria-hidden="true" class="h-3.5 w-3.5 shrink-0 rounded-full border-2 border-primary-200 border-t-primary-600 motion-safe:animate-spin"></span>
+                            <span role="status">{{ recapStatusText }}</span>
+                            <button type="button" @click="openRecapPreview" class="ml-auto shrink-0 rounded-md px-1.5 py-1 hover:bg-primary-100">
+                                查看压缩输出
+                            </button>
+                        </div>
                         <div v-if="settings.showLatestUsageBar && latestMainTokenUsage"
                             class="-mt-0.5 mx-1 mb-2 grid py-0.5 text-xs text-gray-500 md:-mt-1 md:text-[13px]"
                             style="grid-template-columns: 4fr 3fr 4fr;">
@@ -1074,70 +1082,61 @@
                                                         </span>
                                                     </label>
                                                 </div>
-                                                <!-- 前情提要（上下文压缩）：把当前全部 RP + 微信内容压成一条提要，
-                                                     它是压缩点之前剧情的唯一代表，插在对话最前。 -->
+                                                <!-- 前情提要之后接时间线切点之后的对话。 -->
                                                 <div class="flex flex-col gap-1 rounded-xl bg-gray-50">
                                                     <button type="button" @click="runStoryRecap()"
-                                                        :disabled="isRecapGenerating || isConversationBusy || (!storyRecap && !recapCoverage.hasNewContent)"
+                                                        :disabled="isRecapGenerating || isConversationBusy || (!storyRecap && !recapCoverage.hasOldContent)"
                                                         class="flex items-center justify-between gap-2 rounded-xl px-2.5 py-2.5 text-xs font-semibold text-gray-600 whitespace-nowrap transition-colors hover:bg-gray-100 disabled:opacity-45 disabled:cursor-not-allowed">
                                                         <span class="flex items-center gap-1.5">
-                                                            <svg v-if="isRecapGenerating" class="h-3 w-3 animate-spin text-gray-400"
-                                                                viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                                                                <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="3" class="opacity-25"></circle>
-                                                                <path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" stroke-width="3" stroke-linecap="round"></path>
-                                                            </svg>
                                                             {{ isRecapGenerating ? '压缩中…' : '压缩上下文' }}
                                                         </span>
                                                         <span class="text-[11px] font-medium text-gray-400">
-                                                            {{ storyRecap ? '重建前情提要' : '生成前情提要' }}
+                                                            {{ storyRecap ? '压缩新增对话' : '生成前情提要' }}
                                                         </span>
                                                     </button>
+                                                    <div class="flex items-center justify-between gap-2 px-2.5 text-[11px] font-medium text-gray-600">
+                                                        <span class="shrink-0">压缩模型</span>
+                                                        <button type="button" aria-label="选择压缩模型" @click="openModelSelector('storyRecapModel')"
+                                                            :title="storyRecapModel"
+                                                            class="min-w-0 truncate rounded-md border border-gray-200 bg-white px-2 py-1 text-right hover:bg-gray-100">
+                                                            {{ settings.storyRecapModel || '跟随当前聊天模型' }}
+                                                        </button>
+                                                        <button v-if="settings.storyRecapModel" type="button" @click="settings.storyRecapModel = ''"
+                                                            class="shrink-0 rounded-md px-1 py-1 text-gray-500 hover:bg-gray-100">
+                                                            恢复跟随
+                                                        </button>
+                                                    </div>
                                                     <label class="flex items-center justify-between gap-2 px-2.5 text-[11px] font-medium text-gray-600">
                                                         <span>自动压缩阈值（输入 Token）</span>
                                                         <input type="number" min="0" step="1" v-model.number="settings.autoRecapTokenLimit"
                                                             class="w-24 rounded-md border border-gray-200 bg-white px-1 py-0.5 text-right text-[11px] focus:border-primary-400 focus:outline-none">
                                                     </label>
-                                                    <p class="px-2.5 text-[11px] leading-relaxed text-gray-400">0 关闭。超阈值时在 RP 回复后使用总结模型更新提要。</p>
-                                                    <p v-if="settings.autoRecapTokenLimit > 0 && !memorySettings.classicModel" class="px-2.5 text-[11px] text-gray-500">
-                                                        请先在记忆系统设置中选择总结模型。
+                                                    <p class="px-2.5 text-[11px] leading-relaxed text-gray-400">0 关闭自动压缩。超阈值时在 RP 回复后更新提要。</p>
+                                                    <p v-if="!storyRecapModel" class="px-2.5 text-[11px] text-gray-500">
+                                                        请先选择聊天模型或压缩模型。
                                                     </p>
-                                                    <!-- 保留条数：前情提要下面再附上最近的原文，缓解摘要损耗、避免割裂感。
-                                                         用户可调，改完立即落盘，作用于**下一次**压缩（已生成的提要沿用当时的值）。 -->
-                                                    <div class="flex items-center gap-2 px-2.5 text-[11px] font-medium text-gray-500">
-                                                        <label class="flex items-center gap-1">
-                                                            保留
-                                                            <input type="number" min="0" max="10" step="1"
-                                                                :value="recapKeepSettings.rpTurns"
-                                                                @change="setRecapKeepSettings({ rpTurns: $event.target.value })"
-                                                                title="保留最近几轮 RP 原文"
-                                                                class="w-9 rounded-md border border-gray-200 bg-white px-1 py-0.5 text-center text-[11px] text-gray-600 focus:border-primary-400 focus:outline-none">
-                                                            轮 RP
-                                                        </label>
-                                                        <label class="flex items-center gap-1">
-                                                            <input type="number" min="0" max="30" step="1"
-                                                                :value="recapKeepSettings.wechatCount"
-                                                                @change="setRecapKeepSettings({ wechatCount: $event.target.value })"
-                                                                title="保留最近几条微信原文"
-                                                                class="w-9 rounded-md border border-gray-200 bg-white px-1 py-0.5 text-center text-[11px] text-gray-600 focus:border-primary-400 focus:outline-none">
-                                                            条微信
-                                                        </label>
-                                                    </div>
+                                                    <label class="flex items-center justify-between gap-2 px-2.5 text-[11px] font-medium text-gray-600">
+                                                        <span>保留最近对话轮数（RP 和微信合计）</span>
+                                                        <input type="number" min="0" step="1" v-model.number="settings.storyRecapKeepTurns"
+                                                            class="w-16 rounded-md border border-gray-200 bg-white px-1 py-0.5 text-right text-[11px] focus:border-primary-400 focus:outline-none">
+                                                    </label>
                                                     <!-- 进度 / 结果提示：压缩到哪、覆盖了什么，直接写在按钮下面，
                                                          免得点了转半天却像是没反应。 -->
                                                     <p v-if="isRecapGenerating" class="px-2.5 text-[11px] leading-relaxed text-gray-400">
-                                                        正在压缩 {{ recapCoverage.turns }} 轮 RP + {{ recapCoverage.wechatTotal }} 条微信…
+                                                        {{ recapStatusText }}
                                                     </p>
-                                                    <p v-else-if="storyRecap" class="px-2.5 text-[11px] leading-relaxed text-gray-400">
-                                                        已覆盖 {{ storyRecap.coversThroughTurn }} 轮 RP · {{ storyRecap.coversWechatCount }} 条微信<span
-                                                            v-if="storyRecap.keepRPTurns || storyRecap.keepWechatCount">，保留最近 {{ storyRecap.keepRPTurns }} 轮 · {{ storyRecap.keepWechatCount }} 条原文</span>
+                                                    <p v-else-if="recapSegments.length" class="px-2.5 text-[11px] leading-relaxed text-gray-400">
+                                                        已保存 {{ recapSegments.length }} 段前情提要
                                                     </p>
-                                                    <p v-else-if="!recapCoverage.hasNewContent" class="px-2.5 text-[11px] leading-relaxed text-gray-400">
-                                                        暂无可压缩的内容，先多聊几轮
+                                                    <p v-else-if="!recapCoverage.hasOldContent" class="px-2.5 text-[11px] leading-relaxed text-gray-400">
+                                                        暂无保留范围之前的对话
                                                     </p>
-                                                    <button v-if="storyRecap" type="button" @click="clearStoryRecap()"
-                                                        class="rounded-xl px-2.5 py-1.5 text-left text-[11px] font-semibold text-red-500 whitespace-nowrap transition-colors hover:bg-red-50">
-                                                        删除前情提要
-                                                    </button>
+                                                    <div v-if="recapSegments.length && !isRecapGenerating" class="flex items-center justify-between gap-2 px-1">
+                                                        <button type="button" @click="openRecapPreview"
+                                                            class="rounded-lg px-1.5 py-1.5 text-[11px] font-semibold text-primary-700 transition-colors hover:bg-primary-50">
+                                                            查看前情提要
+                                                        </button>
+                                                    </div>
                                                 </div>
                                             </div>
                                         </div>
@@ -2952,6 +2951,63 @@
         </div>
 
         <!-- Modals -->
+
+        <dialog ref="recapPreviewDialog" id="story-recap-preview" aria-labelledby="story-recap-preview-title" @close="recapPreviewOpen = false; recapEditDraft = null"
+            class="m-auto w-[calc(100vw-1.5rem)] max-w-2xl overflow-hidden rounded-2xl border border-gray-200 bg-white p-0 text-gray-800 shadow-2xl backdrop:bg-black/50 backdrop:backdrop-blur-sm">
+            <section class="flex max-h-[85dvh] flex-col">
+                <header class="flex shrink-0 items-center justify-between gap-3 border-b border-gray-100 px-4 py-3 md:px-5">
+                    <div class="min-w-0">
+                        <h3 id="story-recap-preview-title" class="text-base font-bold">前情提要</h3>
+                        <p v-if="isRecapGenerating" role="status" class="mt-1 text-xs text-primary-700">{{ recapStatusText }} · 预览</p>
+                        <p v-else-if="recapPreviewError" role="status" class="mt-1 text-xs text-red-600">{{ recapPreviewError }}</p>
+                        <p v-else-if="recapPreviewSegment" class="mt-1 text-xs text-gray-500">本段覆盖 {{ recapPreviewSegment.coversThroughTurn - recapPreviewSegment.fromTurn }} 轮 RP · {{ recapPreviewSegment.coversWechatCount - recapPreviewSegment.fromWechat }} 条微信</p>
+                    </div>
+                    <button type="button" autofocus @click="closeRecapPreview" aria-label="关闭前情提要" class="modal-close-button shrink-0">
+                        <svg class="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path>
+                        </svg>
+                    </button>
+                </header>
+                <div v-if="!isRecapGenerating && recapPreviewSegment" class="flex shrink-0 items-center justify-between gap-3 border-b border-gray-100 px-4 py-2 md:px-5">
+                    <label class="flex min-w-0 items-center gap-2 text-xs text-gray-600">
+                        提要段落
+                        <select v-model.number="recapPreviewIndex" :disabled="recapEditDraft !== null || recapMutationPending" class="min-w-0 rounded-lg border border-gray-200 bg-white px-2 py-1.5">
+                            <option v-for="(segment, index) in recapSegments" :key="index" :value="index">第 {{ index + 1 }} 段</option>
+                        </select>
+                    </label>
+                    <div class="flex shrink-0 items-center gap-1.5 text-xs font-semibold">
+                        <template v-if="recapEditDraft !== null">
+                            <button type="button" @click="recapEditDraft = null" :disabled="recapMutationPending" class="rounded-lg px-2 py-1.5 text-gray-600 hover:bg-gray-100">取消</button>
+                            <button type="button" @click="saveRecapEdit" :disabled="!recapEditDraft.trim() || recapMutationPending" class="rounded-lg bg-primary-600 px-2 py-1.5 text-white disabled:opacity-50">保存修改</button>
+                        </template>
+                        <template v-else>
+                            <button type="button" @click="startRecapEdit" :disabled="recapMutationPending" class="rounded-lg px-2 py-1.5 text-primary-700 hover:bg-primary-50">编辑本段</button>
+                            <button type="button" @click="deleteRecapSegment" :disabled="recapMutationPending" class="rounded-lg px-2 py-1.5 text-red-600 hover:bg-red-50">删除本段</button>
+                        </template>
+                    </div>
+                </div>
+                <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 text-sm leading-relaxed custom-scrollbar md:px-5">
+                    <div v-if="recapPreviewOpen && recapEditDraft === null && recapPreviewReasoning" class="cot-ui native-thinking-card summary-timeline-card mb-3"
+                        :class="{ 'is-open': recapReasoningOpen, 'is-live': isRecapGenerating }">
+                        <button type="button" class="cot-header native-thinking-header justify-between" @click="toggleRecapReasoning"
+                            :aria-expanded="recapReasoningOpen" aria-controls="story-recap-reasoning">
+                            <span class="flex items-center gap-2 text-sm font-bold">
+                                <span v-if="isRecapGenerating && !recapPreviewText" class="live-dots thinking-summary-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+                                Thinking
+                            </span>
+                            <svg class="h-3.5 w-3.5 opacity-60 chevron" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
+                            </svg>
+                        </button>
+                        <div id="story-recap-reasoning" v-show="recapReasoningOpen" class="whitespace-pre-wrap break-words px-3 pb-3 pt-1 text-xs text-gray-600">{{ recapPreviewReasoning }}</div>
+                    </div>
+                    <textarea v-if="recapEditDraft !== null" v-model="recapEditDraft" aria-label="编辑本段提要" :disabled="recapMutationPending"
+                        class="min-h-[45dvh] w-full resize-y rounded-xl border border-gray-200 bg-white p-3 text-sm leading-relaxed focus:border-primary-400 focus:outline-none"></textarea>
+                    <div v-else-if="recapPreviewOpen && recapPreviewText" class="whitespace-pre-wrap break-words" data-recap-body>{{ recapPreviewText }}</div>
+                    <p v-else-if="recapPreviewOpen" class="text-gray-500">{{ isRecapGenerating ? '等待提要正文…' : '暂无已保存的前情提要' }}</p>
+                </div>
+            </section>
+        </dialog>
 
         <modal-shell v-if="showConversationClear" overlay-class="z-[90] bg-black/50 backdrop-blur-sm p-4"
             panel-class="bg-white rounded-xl border border-gray-200 w-full max-w-md shadow-2xl overflow-hidden"

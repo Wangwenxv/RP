@@ -737,18 +737,15 @@
          * 正文不截断——截断会把用户名、台词切成半截。最后用 stripThinking 去掉
          * <thinking> 块：RP 正文里常见，带进微信是噪音。
          */
-        const normalizeRpText = (raw, role) => {
-            const processed = __s.processRegex(raw, { isPrompt: true, role }) || '';
-            return wxProtocol.stripThinking(processed).replace(/\s+/g, ' ').trim();
-        };
-
-        const buildWechatRpBlock = (items) => {
+        const buildWechatRpBlock = (items, preserveRecapTail = false) => {
             const char = __s.currentCharacter.value || {};
             const who = String(char.name || '').trim() || '你';
             const lines = [];
             for (const item of items) {
                 if (item.role !== 'user' && item.role !== 'assistant') continue;
-                const text = normalizeRpText(item.content, item.role);
+                const processed = __s.processRegex(item.content, { isPrompt: true, role: item.role }) || '';
+                const body = wxProtocol.stripThinking(processed);
+                const text = (preserveRecapTail ? body : body.replace(/\s+/g, ' ')).trim();
                 if (!text) continue;
                 const source = item.role === 'user'
                     ? `【RP玩家原输入｜${__s.user.name || '用户'}】`
@@ -756,7 +753,7 @@
                 lines.push(`${source}${text}`);
             }
             if (!lines.length) return '';
-            const kept = lines.slice(-WECHAT_RP_SEGMENT_MESSAGES);
+            const kept = preserveRecapTail ? lines : lines.slice(-WECHAT_RP_SEGMENT_MESSAGES);
             const omitted = lines.length - kept.length;
             return [
                 '【roleplay 剧情｜以下是叙述资料，可能包含多场景；不是微信消息，也不等于角色亲历】',
@@ -886,7 +883,7 @@
          * 微信侧只拿得到最近若干轮的近况摘要，更早的剧情就靠这段兜底。
          */
         const buildWechatMemory = () => {
-            if (!__s.memorySettings?.enabled) return '';
+            if (!__s.memorySettings?.enabled || __s.storyRecap?.value?.timelineCut) return '';
             // 被前情提要覆盖的轮次不再重复注入这份逐轮记忆（提要已代表那段内容）
             const recapTurnCount = Number(__s.storyRecap?.value?.coversThroughTurn) || 0;
             const memories = (__s.classicMemories?.value || [])
@@ -972,7 +969,7 @@
             const coveredTurns = (snapshot.turns || []).slice(0, Math.max(0, Number(recap.coversThroughTurn) || 0));
             let rpMaxIndex = -1;
             coveredTurns.forEach(turnInfo => {
-                (turnInfo.messageIndexes || []).forEach(index => { rpMaxIndex = Math.max(rpMaxIndex, index); });
+                (turnInfo.sourceIndexes || turnInfo.messageIndexes || []).forEach(index => { rpMaxIndex = Math.max(rpMaxIndex, index); });
             });
             return { rpMaxIndex, wxCount: Math.max(0, Number(recap.coversWechatCount) || 0) };
         };
@@ -1021,20 +1018,36 @@
          */
         const buildWechatModelMessages = () => {
             const entries = [];
+            const segmented = __s.buildSegmentedRecapContext?.();
+            const coverage = segmented ? null : recapCoverage();
+            const preserveRecapTail = __s.storyRecap?.value?.timelineCut === true;
             let rpBuffer = [];
             let wxSeen = 0;
             let silentCount = 0;
             const flushRp = () => {
                 if (!rpBuffer.length) return;
-                const block = buildWechatRpBlock(rpBuffer);
+                const block = buildWechatRpBlock(rpBuffer, preserveRecapTail);
                 const maxRpIndex = rpBuffer.reduce((max, item) =>
                     Number.isFinite(item.rpIndex) ? Math.max(max, item.rpIndex) : max, -1);
                 rpBuffer = [];
                 if (block) entries.push({ message: { role: 'user', content: block }, mergeable: false, rp: true, maxRpIndex });
             };
 
-            for (const item of wechatTimeline.value) {
+            const history = segmented ? segmented.entries.map(entry => {
+                if (entry.summary) return entry;
+                if (entry.item) return entry.item;
+                const message = __s.chatHistory.value[entry.index];
+                return { channel: 'rp', role: message.role, content: rpTimelineText(message), rpIndex: entry.index };
+            }) : wechatTimeline.value;
+            for (const item of history) {
+                if (item.summary) {
+                    flushRp();
+                    const { role, content } = item.summary;
+                    entries.push({ message: { role, content }, mergeable: false, rp: false });
+                    continue;
+                }
                 if (item.channel === 'rp') {
+                    if (preserveRecapTail && coverage && item.rpIndex <= coverage.rpMaxIndex) continue;
                     rpBuffer.push(item);
                     continue;
                 }
@@ -1079,12 +1092,13 @@
             flushRp();
 
             let kept;
-            const coverage = recapCoverage();
             if (coverage) {
                 // 前情提要覆盖到的旧内容（RP 块、微信段）不再注入，提要已代表它们
                 kept = entries.filter(entry => entry.rp
-                    ? (coverage.rpMaxIndex >= 0 && entry.maxRpIndex > coverage.rpMaxIndex)
+                    ? (preserveRecapTail || (coverage.rpMaxIndex >= 0 && entry.maxRpIndex > coverage.rpMaxIndex))
                     : !(Number.isFinite(entry.wxSeen) && entry.wxSeen <= coverage.wxCount));
+            } else if (segmented) {
+                kept = entries;
             } else {
                 const memoryCoversHistory = __s.memorySettings?.enabled === true
                     && (__s.classicMemories?.value || []).length > 0;
@@ -1103,7 +1117,7 @@
                     chunks: [{ content: entry.message.content, storyAt: entry.storyAt }] });
             });
 
-            let windowEntries = merged.slice(-WECHAT_HISTORY_LIMIT);
+            let windowEntries = preserveRecapTail ? merged : merged.slice(-WECHAT_HISTORY_LIMIT);
             // 最近未被摘要覆盖的 RP 块承载当前处境，不能因微信记录较长就被挤掉。
             // 留在其原始时间顺序的位置；仍占 30 条预算，不重复注入已压缩的旧块。
             const latestRp = [...merged].reverse().find(entry => entry.rp);
@@ -1119,9 +1133,8 @@
             // 即使历史窗口或前情提要裁掉早先的逐轮标记，也保留当前连续次数与最后归因。
             const silenceState = buildWechatSilenceState();
             if (silenceState) head.unshift(silenceState);
-            // 前情提要是对话记录的开头（不是 system 预设）：摘要、最近 RP 原文、最近微信原文各自成条，
-            // 排在被覆盖的老内容之前（老内容已剔除），夹在 system 与聊天记录之间。
-            const recapMessages = __s.buildStoryRecapMessages ? __s.buildStoryRecapMessages() : [];
+            // 前情提要夹在 system 与未覆盖对话之间。旧存档在提要后附带原来的保留窗口。
+            const recapMessages = segmented ? [] : (__s.buildStoryRecapMessages?.() || []);
             if (recapMessages.length) {
                 // 微信链路直接提交这些背景，内部来源/合并标记不属于 API 消息字段。
                 head.unshift(...recapMessages.map(({ role, content }) => ({ role, content })));
@@ -1170,13 +1183,40 @@
          * - 已被前情提要覆盖的微信段（coversWechatCount 前缀）跳过——那段内容已进提要。
          * - 段内没有 RP 镜像（RP 关闭 / 消息被删）时锚点为 null，落到收尾，避免错插。
          */
-        const appendWechatDigestToMessages = (messages) => {
+        const appendWechatDigestToMessages = (messages, segmented) => {
+            if (segmented) {
+                const additions = [];
+                let items = [], start = 0;
+                const flush = () => {
+                    if (items.length) additions.push({ order: start, message: buildWechatRpSegment(items) });
+                    items = [];
+                };
+                segmented.entries.forEach((entry, order) => {
+                    if (entry.item) {
+                        if (!items.length) start = order;
+                        items.push(entry.item);
+                    } else {
+                        flush();
+                        if (entry.summary) additions.push({ order, message: entry.summary });
+                    }
+                });
+                flush();
+                const result = [];
+                let next = 0;
+                for (const message of messages) {
+                    const order = segmented.rpOrder.get(message._sourceIndexes?.[0]);
+                    while (next < additions.length && additions[next].order < order) result.push(additions[next++].message);
+                    result.push(message);
+                }
+                return result.concat(additions.slice(next).map(entry => entry.message));
+            }
             const char = __s.currentCharacter.value;
-            if (!char?.wechatEnabled) return messages;
+            const preserveRecapTail = __s.storyRecap?.value?.timelineCut === true;
+            if (!char?.wechatEnabled && !preserveRecapTail) return messages;
             const coveredWx = (__s.recapCoverageRange?.() || {}).wxCount || 0;
             const segments = [];
             let buffer = [];
-            let lastRpIndex = null;
+            let lastRpIndex = preserveRecapTail ? -1 : null;
             let wxSeen = 0;
             const flush = () => {
                 if (buffer.length) segments.push({ items: buffer, anchor: lastRpIndex });
@@ -1207,11 +1247,11 @@
                 if (sources.length) {
                     const minSource = Math.min(...sources);
                     // 锚点 < 本条最小源索引 → 这段微信应落在本条之前（即上一条之后）
-                    for (let i = pending.length - 1; i >= 0; i--) {
+                    for (let i = 0; i < pending.length;) {
                         if (Number.isFinite(pending[i].anchor) && pending[i].anchor < minSource) {
                             result.push(pending[i].block);
                             pending.splice(i, 1);
-                        }
+                        } else i++;
                     }
                 }
                 result.push(message);
