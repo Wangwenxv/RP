@@ -74,6 +74,8 @@ node --test tools/refactor/test-player-agency.cjs tools/refactor/test-world-stor
 
 ## 同步与后续边界
 
+单卡设置玩家位置时，将 `/geo` 记录保存到当前 RP 分支，并同步到该角色的微信时间线。压缩与下一轮 RP 都按消息 ID 使用这个位置。先聊微信、再设置地点并续写 RP 时，先交给模型当时的微信原文，再提供位置设定和当前 RP 输入。地图保存失败会撤掉这条新设置，微信同步失败时保留已保存的 RP 设置并提示。
+
 本轮执行 `git fetch origin`、`git pull --ff-only origin multi_agent`，返回 `Already up to date`，本地 HEAD 与远端均为 `66322e5`。最近生图和固定外貌交接已阅读，相关回归保留；当前没有未解决的 Git 冲突。
 
 本功能使用 RP 示意坐标，尚无 GPS、高德在线地图、自动识图或连续轨迹。只能选择已收录地点；未确认位置显示未知。原句校验为保守规则，不理解所有文学句式，也不能保证叙述本身完全真实；复杂句无法确认时应保留未知，不能降低校验来填满地图。

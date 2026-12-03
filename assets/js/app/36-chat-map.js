@@ -79,12 +79,22 @@
                 return;
             }
             const scope = __s.getCurrentStoryBranchScopeId();
+            const revision = __s.conversationRevision;
+            const syncWechat = __s.currentCharacter.value?.wechatEnabled;
             const message = { id: generateUUID(), role: 'user', name: __s.user.name, avatar: __s.user.avatar, isSelf: true, content: `/geo user ${hit ? hit.place.id : 'unknown'}`, geographySceneSetting: true, skipReveal: true };
             const history = __s.chatHistory.value;
             __s.chatMapSaving.value = true;
-            history.push(message);
             try {
+                if (syncWechat) await __s.ensureWechatTimelineLoaded(false, true);
+                if (scope !== __s.getCurrentStoryBranchScopeId() || revision !== __s.conversationRevision) return;
+                history.push(message);
                 if (await __s.saveChatHistoryNow(scope, history) === false) throw new Error('位置设定保存失败，请重试');
+                if (syncWechat && scope === __s.getCurrentStoryBranchScopeId() && revision === __s.conversationRevision) {
+                    try {
+                        await __s.recordRpMessages(false, undefined, { throughMessageId: message.id });
+                        if (scope === __s.getCurrentStoryBranchScopeId() && revision === __s.conversationRevision) await __s.flushPendingWechatSave();
+                    } catch (error) { __s.showToast(`位置已保存，微信时间线同步失败：${error.message}`, 'warning'); }
+                }
                 __s.showToast(hit ? `你的位置已设为${hit.place.name}` : '你的位置已设为未知', 'success');
             } catch (error) {
                 const index = history.indexOf(message);

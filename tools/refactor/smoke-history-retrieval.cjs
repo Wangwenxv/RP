@@ -364,6 +364,45 @@ const server = http.createServer((req, res) => {
   stage = 'wechat-clear';
   await page.evaluate(async () => { const app = window.__APP_PROXY__; await app.openWechat(); app.wechatInput = '清空后的新话题'; await app.sendWechatMessage(); });
   check('清空后无旧原文/摘要，也不再下发无历史的检索工具', !/K731|RECAP_SHORT|没有答应留宿|MEMORY_SHORT/.test(JSON.stringify(requests.at(-1))) && !requests.at(-1).tools?.some(tool => tool.function.name.includes('_history')));
+
+  stage = 'plain';
+  for (const legacy of [false, true]) {
+    const countBeforeLocation = requests.length;
+    const location = await page.evaluate(async legacy => {
+      const s = window.__HISTORY_SCOPE__, app = window.__APP_PROXY__;
+      await app.closeWechat();
+      const world = window.RPHubWorlds['jiangnan-south-campus'];
+      s.currentCharacter.value.geography = { enabled: true, worldId: world.id };
+      const placeId = world.places.find(place => place.kind !== 'junction').id;
+      const rp = (id, role, content) => ({ id, role, content });
+      s.chatHistory.value = [rp('geo-old-u', 'user', '不应重复的旧 RP'), rp('geo-old-a', 'assistant', '旧回复'),
+        rp('geo-rp1', 'user', '地理顺序 RP1')];
+      if (!legacy) s.chatHistory.value.push(rp('geo-rp1-a', 'assistant', '地理顺序 RP1 回复'));
+      const before = s.chatHistory.value.map((message, rpIndex) => ({ channel: 'rp', rpIndex, rpMsgId: message.id, content: message.content }));
+      if (!legacy) before.push({ channel: 'rp', rpIndex: 5, rpMsgId: '已丢弃的旧RP镜像', content: '过期镜像' });
+      s.replaceWechatTimeline([...before,
+        { channel: 'wechat', role: 'user', type: 'text', id: 'geo-wx1', content: '地理顺序微信1' },
+        { channel: 'wechat', role: 'assistant', type: 'text', id: 'geo-wx1-a', content: '地理顺序微信1 回复' }]);
+      const recap = { text: '地理顺序前情提要', coversThroughTurn: 1, coversWechatCount: 0 };
+      s.replaceStoryRecap(legacy ? { ...recap, timelineCut: true, keepRPTurns: 0, keepWechatCount: 0 }
+        : { ...recap, segments: [{ ...recap, fromTurn: 0, fromWechat: 0 }] });
+      await app.setPlayerMapLocation(placeId);
+      const savedTimeline = await window.RPHubStorage.getScopedStoredValue('wechat_timeline', s.getCurrentStoryBranchScopeId());
+      const messageId = s.chatHistory.value.at(-1).id;
+      const mirroredInPlace = savedTimeline.findIndex(item => item.rpMsgId === messageId) > savedTimeline.findIndex(item => item.id === 'geo-wx1-a');
+      if (legacy) {
+        s.settings.storyRecapKeepTurns = 20;
+        await s.runStoryRecap(); // 对账后没有新的可压缩内容，地图设定仍应留在微信之后。
+      }
+      app.userInput = '地理顺序 RP2'; await app.sendMessage();
+      return { placeId, mirroredInPlace };
+    }, legacy);
+    const order = requests[countBeforeLocation].messages.filter(message => message.role !== 'system').map(message => String(message.content));
+    const positions = ['地理顺序前情提要', '地理顺序 RP1', '地理顺序微信1', `/geo user ${location.placeId}`, '地理顺序 RP2']
+      .map(marker => order.findIndex(content => content.includes(marker)));
+    check(`${legacy ? '旧版提要的相邻用户消息' : '分段提要与过期镜像'}：微信在地图设定和 RP2 之前`, location.mirroredInPlace
+      && positions.every((position, index) => position >= 0 && (!index || position > positions[index - 1])));
+  }
   check('0 JavaScript异常', errors.length === 0); console.log(`${checks}/${checks} passed`);
 })().catch(async error => { console.error(error); console.error({ errors, requestCount: requests.length }); fs.writeFileSync(path.join(OUT, 'requests.json'), JSON.stringify(requests, null, 2)); if (page) await page.screenshot({ path: path.join(OUT, 'failure.png') }); process.exitCode = 1; })
   .finally(async () => { progressResponse?.destroy(); await browser?.close(); server.close(); });

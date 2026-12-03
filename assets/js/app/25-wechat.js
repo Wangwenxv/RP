@@ -541,12 +541,36 @@
             return message.role === 'user' ? (__s.appendMessageImageDescriptions?.(message, content) ?? content) : content;
         };
 
+        const createRpMirrorIndexLookup = () => {
+            const history = __s.chatHistory.value;
+            const indexes = new Map(history.flatMap((message, index) => message?.id ? [[message.id, index]] : []));
+            return item => {
+                if (item.rpMsgId) return indexes.get(item.rpMsgId);
+                const index = item.rpIndex;
+                const message = history[index];
+                if (!Number.isInteger(index) || !message || (item.role && item.role !== message.role)) return;
+                if (typeof item.content !== 'string' || item.content === message.content || item.content === rpTimelineText(message)) return index;
+            };
+        };
+        __s.createRpMirrorIndexLookup = createRpMirrorIndexLookup;
+
+        __s.getWechatRpMergeBoundaries = () => {
+            const boundaries = new Set();
+            const resolveIndex = createRpMirrorIndexLookup();
+            let anchor = -1;
+            for (const item of wechatTimeline.value) {
+                if (item.channel === 'rp') anchor = Math.max(anchor, resolveIndex(item) ?? -1);
+                else if (item.channel === 'wechat' && item.role !== 'system' && anchor >= 0) boundaries.add(anchor);
+            }
+            return boundaries;
+        };
+
         /**
          * 把 RP 侧新产生的消息镜像进统一时间线（channel='rp'）。
          * 在 RP 生成结束时调用；只追加 rpIndex >= 上次记录位的新消息，保证时间顺序。
          * 历史回退/分支切换导致游标越界时自动重建，避免漏记。
          */
-        const recordRpMessages = async (force = false, captionedIndexes) => {
+        const recordRpMessages = async (force = false, captionedIndexes, { throughMessageId } = {}) => {
             const char = __s.currentCharacter.value;
             if (!char || (!force && !char.wechatEnabled && !char.characterMemory)) return;
             const scope = wechatScopeId();
@@ -554,6 +578,8 @@
             await ensureWechatTimelineLoaded();
             if (scope !== wechatScopeId() || revision !== __s.conversationRevision) return;
             const history = __s.chatHistory.value;
+            const end = throughMessageId ? history.findIndex(message => message?.id === throughMessageId) + 1 : history.length;
+            if (throughMessageId && (!end || wechatTimeline.value.some(item => item.channel === 'rp' && item.rpMsgId === throughMessageId))) return;
             let captionChanged = false;
             if (captionedIndexes?.size) {
                 for (const item of wechatTimeline.value) {
@@ -567,7 +593,8 @@
                 }
             }
             if (recordedRpCount > history.length) resetRpRecordCursor();
-            for (let index = recordedRpCount; index < history.length; index++) {
+            const first = throughMessageId ? Math.min(recordedRpCount, end - 1) : recordedRpCount;
+            for (let index = first; index < end; index++) {
                 const message = history[index];
                 if (!message || !['user', 'assistant'].includes(message.role)) continue;
                 const content = rpTimelineText(message);
@@ -583,8 +610,8 @@
                     content
                 });
             }
-            if (history.length > recordedRpCount) {
-                recordedRpCount = history.length;
+            if (first < end) {
+                recordedRpCount = Math.max(recordedRpCount, end);
                 scheduleWechatSave();
             } else if (captionChanged) scheduleWechatSave();
         };
@@ -1181,7 +1208,7 @@
          * - 锚点 = 这段微信之前最近一条 RP 镜像的 rpIndex（= chatHistory 索引）；
          *   插入位在「最后一条源索引 ≤ 锚点」的消息之后。
          * - 已被前情提要覆盖的微信段（coversWechatCount 前缀）跳过——那段内容已进提要。
-         * - 段内没有 RP 镜像（RP 关闭 / 消息被删）时锚点为 null，落到收尾，避免错插。
+         * - 首条有效 RP 镜像前的微信落在首条 RP 正文前。
          */
         const appendWechatDigestToMessages = (messages, segmented) => {
             if (segmented) {
@@ -1216,7 +1243,8 @@
             const coveredWx = (__s.recapCoverageRange?.() || {}).wxCount || 0;
             const segments = [];
             let buffer = [];
-            let lastRpIndex = preserveRecapTail ? -1 : null;
+            let lastRpIndex = -1;
+            const resolveIndex = createRpMirrorIndexLookup();
             let wxSeen = 0;
             const flush = () => {
                 if (buffer.length) segments.push({ items: buffer, anchor: lastRpIndex });
@@ -1230,7 +1258,7 @@
                     buffer.push(item);
                 } else if (item.channel === 'rp') {
                     flush();
-                    if (Number.isFinite(item.rpIndex)) lastRpIndex = item.rpIndex;
+                    lastRpIndex = Math.max(lastRpIndex, resolveIndex(item) ?? -1);
                 }
             }
             flush();

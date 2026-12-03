@@ -76,7 +76,10 @@
             // 切角色/分支的 watcher 异步读提要；组装覆盖范围和工具前必须等本作用域加载完成。
             try {
                 await __s.ensureStoryRecapLoaded?.();
-                if (__s.storyRecap?.value?.timelineCut) await __s.ensureWechatTimelineLoaded?.(false, true);
+                const character = __s.currentCharacter.value;
+                if (__s.storyRecap?.value?.timelineCut || character.wechatEnabled || character.characterMemory) {
+                    await __s.ensureWechatTimelineLoaded?.(false, true);
+                }
                 assertRequest();
             } catch (error) {
                 if (__s.abortController.value === generationController) {
@@ -102,9 +105,12 @@
             // --- Advanced World Info Processing ---
 
             // 中途检索的 assistant 已由原生调用消息携带，不能再作为普通聊天重复注入。
-            const postprocessedChatHistory = __s.getPostprocessedChatMessages(__s.chatHistory.value.map(message => (
-                message === continuationTargetMessage ? null : message
-            )), { includeSystem: false });
+            const wechatBoundaries = __s.getWechatRpMergeBoundaries?.();
+            const postprocessedChatHistory = __s.getPostprocessedChatMessages(__s.chatHistory.value.map((message, index) => {
+                if (message === continuationTargetMessage) return null;
+                if (wechatBoundaries?.has(index) || message?.geographySceneSetting) return { ...message, _preventContextMerge: true };
+                return message;
+            }), { includeSystem: false });
             const {
                 entries: budgetedEntries,
                 groups: wiGroups,
@@ -545,7 +551,6 @@
 
                 // 必须在正则、角色合并和记忆处理之后追加，保留 tool_call_id 及服务端签名。
                 const character = __s.currentCharacter.value;
-                if (character.wechatEnabled || character.characterMemory) await __s.ensureWechatTimelineLoaded();
                 if (character.characterMemory) {
                     const [latest, previous] = postprocessedChatHistory.filter(message => message.role === 'user').slice(-2).reverse();
                     const memoryPrompt = await window.RPHubCharacterMemory.prompt(character.characterMemory, {

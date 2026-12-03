@@ -227,11 +227,13 @@
                     ? [byIndex.get(index) || { index }] : []);
             }
             const entries = [];
+            const resolveIndex = __s.createRpMirrorIndexLookup?.() || (item => item.rpIndex);
             let nextRp = 0;
             let wxSeen = 0;
             for (const item of __s.wechatTimeline?.value || []) {
                 if (item.channel === 'rp') {
-                    while (nextRp < rpEntries.length && rpEntries[nextRp].index <= item.rpIndex) entries.push(rpEntries[nextRp++]);
+                    const index = resolveIndex(item);
+                    while (nextRp < rpEntries.length && rpEntries[nextRp].index <= index) entries.push(rpEntries[nextRp++]);
                     continue;
                 }
                 if (item.channel !== 'wechat' || item.role === 'system') continue;
