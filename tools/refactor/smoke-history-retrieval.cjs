@@ -157,15 +157,14 @@ const server = http.createServer((req, res) => {
   const attached = page.waitForResponse('**/recap-progress/v1/chat/completions');
   await panel.getByRole('button', { name: /压缩上下文/ }).click();
   await attached;
-  await panel.getByRole('button', { name: '关闭快捷面板' }).click();
   const recapStatus = page.locator('#story-recap-status');
-  check('关掉快捷面板仍看得到压缩进度，首包之前提示等待响应', await recapStatus.getByText('等待压缩模型响应…').isVisible());
+  await panel.getByRole('button', { name: '查看压缩输出' }).click();
+  const preview = page.getByRole('dialog', { name: '前情提要' });
+  check('已保存一段后再次压缩，快捷面板在首包前仍可打开实时预览', await preview.getByText('等待压缩模型响应… · 预览').isVisible());
   const nativeReasoning = '原生推理探针';
   const inlineReasoning = '行内推理探针';
   progressResponse.write(recapEvent({ delta: { reasoning_content: nativeReasoning } }));
-  await recapStatus.getByText('压缩模型正在思考…').waitFor();
-  await recapStatus.getByRole('button', { name: '查看压缩输出' }).click();
-  const preview = page.getByRole('dialog', { name: '前情提要' });
+  await preview.getByText('压缩模型正在思考… · 预览').waitFor();
   const thinking = preview.getByRole('button', { name: 'Thinking' });
   const reasoningPane = preview.locator('#story-recap-reasoning');
   check('原生推理实时显示在 Thinking 卡片，正文仍在等待', await preview.getByText('等待提要正文…').isVisible()
@@ -193,6 +192,7 @@ const server = http.createServer((req, res) => {
   }, { reasoning: combinedReasoning, scope: 'history-fixture' }));
   await preview.getByRole('button', { name: '关闭前情提要' }).press('Escape');
   await preview.waitFor({ state: 'hidden' });
+  await panel.getByRole('button', { name: '关闭快捷面板' }).click();
   const interrupted = page.waitForResponse('**/recap-progress/v1/chat/completions');
   await page.evaluate(() => {
     const app = window.__APP_PROXY__;
@@ -200,6 +200,7 @@ const server = http.createServer((req, res) => {
     void app.runStoryRecap();
   });
   await interrupted;
+  check('关掉快捷面板仍能在 RP 输入区看到压缩进度', await recapStatus.getByText('等待压缩模型响应…').isVisible());
   await recapStatus.getByRole('button', { name: '查看压缩输出' }).click();
   progressResponse.write(recapEvent({ delta: { content: '<think>本次未完成的推理' } }));
   await preview.getByText('压缩模型正在思考… · 预览').waitFor();
@@ -358,6 +359,40 @@ const server = http.createServer((req, res) => {
   stage = 'wechat-clear'; const gapWx = requests.length;
   await page.evaluate(async () => { const app = window.__APP_PROXY__; await app.openWechat(); app.wechatInput = '删除第二段后继续微信'; await app.sendWechatMessage(); await app.closeWechat(); });
   check('微信也按同一顺序恢复被删提要的原文', gapOrder(requests[gapWx]));
+
+  await page.evaluate(() => { window.__APP_PROXY__.showChatModelSelector = true; });
+  await panel.getByRole('button', { name: '查看前情提要' }).click();
+  await segmentPicker.selectOption('1');
+  await preview.getByRole('button', { name: '删除本段' }).click();
+  await page.getByRole('button', { name: '确认', exact: true }).click();
+  await page.waitForFunction(() => window.__APP_PROXY__.storyRecap.segments.length === 1);
+  const afterTailDeletion = await page.evaluate(async () => {
+    const s = window.__HISTORY_SCOPE__;
+    await s.ensureStoryRecapLoaded(true);
+    return s.storyRecap.value;
+  });
+  check('删除最新段后重载，提要切点回到第一段末尾', afterTailDeletion.segments[0].text === corrected
+    && afterTailDeletion.coversThroughTurn === 1 && afterTailDeletion.coversWechatCount === 0);
+  stage = 'plain'; const restoredTailRp = requests.length;
+  await page.evaluate(async () => {
+    const app = window.__APP_PROXY__;
+    app.showChatModelSelector = false;
+    app.userInput = '删除末段后继续RP';
+    await app.sendMessage();
+    await app.runStoryRecap();
+  });
+  const [tailRp, recompression] = requests.slice(restoredTailRp);
+  const restoredOrder = /保留第一段微信[\s\S]*保留RP角色原话[\s\S]*导入后触发增量压缩[\s\S]*删除第二段后继续 RP[\s\S]*删除第二段后继续微信[\s\S]*删除末段后继续RP/;
+  const tailRpContent = tailRp.messages.map(message => message.content).join('\n');
+  check('删除最新提要后继续 RP，恢复的原文和新增对话保留时间线顺序', tailRpContent.includes(corrected)
+    && restoredOrder.test(tailRpContent) && !tailRpContent.includes(dailyRecap));
+  const recapMaterial = recompression.messages[1].content;
+  check('再次压缩纳入恢复的 RP 和微信以及新增原文，第一段提要继续保留', restoredOrder.test(recapMaterial)
+    && !recapMaterial.includes(corrected) && !recapMaterial.includes('旧剧情探针')
+    && await page.evaluate(text => {
+      const { segments } = window.__APP_PROXY__.storyRecap;
+      return segments.length === 2 && segments[0].text === text && segments[1].fromTurn === 1 && segments[1].fromWechat === 0;
+    }, corrected));
 
   await page.evaluate(async () => { const app = window.__APP_PROXY__; app.settings.autoRecapTokenLimit = 0; app.settings.historyRetrievalEnabled = true; await app.clearChat(); });
   await page.getByRole('button', { name: /清空全部 RP/ }).click(); await page.waitForFunction(() => !window.__APP_PROXY__.showConversationClear);

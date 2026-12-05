@@ -1131,10 +1131,10 @@
                                                     <p v-else-if="!recapCoverage.hasOldContent" class="px-2.5 text-[11px] leading-relaxed text-gray-400">
                                                         暂无保留范围之前的对话
                                                     </p>
-                                                    <div v-if="recapSegments.length && !isRecapGenerating" class="flex items-center justify-between gap-2 px-1">
+                                                    <div v-if="isRecapGenerating || recapSegments.length" class="flex items-center justify-between gap-2 px-1">
                                                         <button type="button" @click="openRecapPreview"
                                                             class="rounded-lg px-1.5 py-1.5 text-[11px] font-semibold text-primary-700 transition-colors hover:bg-primary-50">
-                                                            查看前情提要
+                                                            {{ isRecapGenerating ? '查看压缩输出' : '查看前情提要' }}
                                                         </button>
                                                     </div>
                                                 </div>

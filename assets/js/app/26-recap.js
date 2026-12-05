@@ -3,8 +3,8 @@
  *
  * 设计见 docs/ARCHITECTURE.md §8。长期记忆是「每轮一份缩写」，和 RP/微信原文混排时会
  * 「弄没」（旧的被粗暴丢弃）或「多一份」（原文 + 摘要重复）。这里引入 agent 式的上下文
- * 每次只压缩上次切点到新切点之间的原文，旧提要按段独立保留。
- * 删除一段时恢复该段原文，已到达的压缩切点不变。
+ * 每次只压缩最后一个保留段的末尾到新切点之间的原文，旧提要按段独立保留。
+ * 删除一段时恢复该段原文，删除末段时下次压缩的起点随之回退。
  *
  * - 原文不销毁：chatHistory 与 wechat_timeline 原样保留，只是不再进上下文，前情提要代表它们。
  * - 覆盖范围用前缀计数表达：coversThroughTurn（覆盖到第几轮 RP）+ coversWechatCount（覆盖多少条微信）。
@@ -133,9 +133,10 @@
                         ...(typeof record.reasoning === 'string' && record.reasoning.trim() ? { reasoning: record.reasoning } : {}),
                         createdAt: Number(record.createdAt) || 0 });
                 }
+                const last = segments.at(-1);
                 return { timelineCut: true, segments,
-                    coversThroughTurn: Math.max(Number.isSafeInteger(value.coversThroughTurn) ? value.coversThroughTurn : 0, segments.at(-1)?.coversThroughTurn || 0),
-                    coversWechatCount: Math.max(Number.isSafeInteger(value.coversWechatCount) ? value.coversWechatCount : 0, segments.at(-1)?.coversWechatCount || 0) };
+                    coversThroughTurn: last?.coversThroughTurn ?? 0,
+                    coversWechatCount: last?.coversWechatCount ?? 0 };
             }
             const text = String(value.text || '').trim();
             if (!text) return null;
@@ -578,10 +579,7 @@
                     coversWechatCount: coverage.coversWechatCount,
                     createdAt: Date.now()
                 };
-                const next = normalizeRecap({
-                    segments: [...segmentsOf(previous), segment],
-                    coversThroughTurn: coverage.coversThroughTurn, coversWechatCount: coverage.coversWechatCount
-                });
+                const next = normalizeRecap({ segments: [...segmentsOf(previous), segment] });
                 recapStreamText.value = result.content;
                 recapStreamReasoning.value = result.reasoning ?? recapStreamReasoning.value;
                 recapPhase.value = 'saving';
@@ -630,7 +628,7 @@
             if (recapScopeId() !== scope || recap !== storyRecap.value || isRecapGenerating.value || recapMutationPending.value) return false;
             recapMutationPending.value = true;
             try {
-                const next = normalizeRecap({ ...recap, segments });
+                const next = normalizeRecap({ segments });
                 if (!await saveStoryRecapNow(next, scope) || scope !== recapScopeId() || recap !== storyRecap.value) return false;
                 storyRecap.value = next;
                 return true;

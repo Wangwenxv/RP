@@ -349,15 +349,23 @@ test('按统一时间线留出最近三轮，微信连发算一轮，掠过切�
   assert.doesNotMatch(increment, /RP正文[12]|旧微信|新微信乙/);
 });
 
-test('编辑所选提要并删除中段及最近段，保留其余提要、原文和压缩切点', async () => {
+test('删除中段时保留后段切点，删除末段后恢复 RP 和微信原文并再次压缩', async () => {
   const h = harness(), { s, requests, stored } = h;
   s.buildConversationTurnSnapshot = () => ({ turns: Array.from({ length: s.chatHistory.value.length / 2 }, (_, index) =>
     ({ turn: index + 1, sourceIndexes: [index * 2, index * 2 + 1] })) });
+  const append = label => {
+    const rpIndex = s.chatHistory.value.length;
+    s.chatHistory.value.push({ role: 'user', content: label + 'RP原文' }, { role: 'assistant', content: label + 'RP回应' });
+    s.wechatTimeline.value.push({ channel: 'rp', rpIndex }, { channel: 'rp', rpIndex: rpIndex + 1 },
+      { channel: 'wechat', role: 'user', content: label + '微信原文' }, { channel: 'wechat', role: 'assistant', content: label + '微信回应' });
+  };
   await h.recap();
-  for (const text of ['第一段原文', '第二段原文', '第三段原文']) {
-    s.chatHistory.value.push({ role: 'user', content: text }, { role: 'assistant', content: text + '回应' });
+  for (const label of ['第一段', '第二段', '第三段']) {
+    append(label);
     await s.runStoryRecap();
-    assert.equal(requests.at(-1).messages[1].content.split('段原文').length, 3, '每次手动压缩只发送一轮');
+    const material = requests.at(-1).messages[1].content;
+    assert.ok(material.includes(label + 'RP原文') && material.includes(label + '微信原文'));
+    assert.equal(material.match(/段(?:RP|微信)原文/g).length, 2, '每次手动压缩只发送新进入范围的两轮');
   }
   s.recapPreviewIndex.value = 0;
   s.startRecapEdit();
@@ -366,21 +374,49 @@ test('编辑所选提要并删除中段及最近段，保留其余提要、原�
   assert.match(s.getStoryRecapText(), /本段修正提要/);
   let confirm;
   s.confirmAction = (_, callback) => { confirm = callback; };
-  for (const index of [1, 1]) {
+  const deleteSegment = async index => {
     s.recapPreviewIndex.value = index;
     s.deleteRecapSegment();
     await confirm();
-  }
+  };
+  await deleteSegment(1);
+  assert.equal(s.storyRecap.value.coversThroughTurn, 3);
+  assert.equal(s.storyRecap.value.coversWechatCount, 6);
+  await deleteSegment(1);
   const saved = stored.get('story_recap/fixture');
   assert.equal(saved.segments.length, 1);
-  assert.equal(saved.coversThroughTurn, 3);
+  assert.equal(saved.coversThroughTurn, 1);
+  assert.equal(saved.coversWechatCount, 2);
   assert.match(saved.segments[0].text, /本段修正提要/);
   assert.deepEqual(Array.from(s.buildSegmentedRecapContext().rpOrder.keys()), [2, 3, 4, 5]);
-  s.chatHistory.value.push({ role: 'user', content: '第四段原文' }, { role: 'assistant', content: '新回应' });
+  await s.ensureStoryRecapLoaded(true);
+  append('第四段');
   await s.runStoryRecap();
-  assert.match(requests.at(-1).messages[1].content, /第四段原文/);
-  assert.doesNotMatch(requests.at(-1).messages[1].content, /第一段|第二段|第三段|本段修正提要/);
-  assert.equal(stored.get('story_recap/fixture').segments[1].fromTurn, 3);
+  const material = requests.at(-1).messages[1].content;
+  assert.match(material, /第二段RP原文[\s\S]*第二段微信原文[\s\S]*第三段RP原文[\s\S]*第三段微信原文[\s\S]*第四段RP原文[\s\S]*第四段微信原文/);
+  assert.doesNotMatch(material, /第一段|本段修正提要/);
+  const [first, second] = stored.get('story_recap/fixture').segments;
+  assert.deepEqual(first, saved.segments[0]);
+  assert.equal(second.fromTurn, 1);
+  assert.equal(second.fromWechat, 2);
+  await deleteSegment(1);
+  await deleteSegment(0);
+  const empty = stored.get('story_recap/fixture');
+  assert.deepEqual(empty, { timelineCut: true, segments: [], coversThroughTurn: 0, coversWechatCount: 0 });
+  await s.runStoryRecap();
+  assert.match(requests.at(-1).messages[1].content, /第一段RP原文[\s\S]*第一段微信原文/);
+});
+
+test('载入旧分段存档时以最后保留段修正过期的顶层切点', async () => {
+  const h = harness(), { s, stored } = h;
+  await h.recap();
+  const first = { text: '旧存档提要', fromTurn: 0, fromWechat: 0, coversThroughTurn: 2, coversWechatCount: 3 };
+  for (const segments of [[first], []]) {
+    stored.set('story_recap/fixture', { timelineCut: true, segments, coversThroughTurn: 4, coversWechatCount: 8 });
+    await s.ensureStoryRecapLoaded(true);
+    assert.equal(s.storyRecap.value.coversThroughTurn, segments.at(-1)?.coversThroughTurn ?? 0);
+    assert.equal(s.storyRecap.value.coversWechatCount, segments.at(-1)?.coversWechatCount ?? 0);
+  }
 });
 
 test('剧情规划不再要求推断玩家真实需求，变量更新同样要求行动来源', () => {
