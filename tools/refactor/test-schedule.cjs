@@ -62,7 +62,7 @@ test('课表是世界书常驻条目，且排在既有条目之后', () => {
     assert.equal(entry.enabled, true);
     assert.equal(entry.scope, 'character');
     assert.ok(entry.order >= 100);
-    assert.equal(card.character_book.entries.length, 16);
+    assert.equal(card.character_book.entries.at(-1).comment, '课表·默认日程（她的与他的）', '课表必须排在世界书最后一条');
 });
 
 test('两套课表都排进了标准节次，无同日同时段冲突', () => {
