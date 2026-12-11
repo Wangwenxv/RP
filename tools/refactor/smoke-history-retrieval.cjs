@@ -9,6 +9,7 @@ let interruptRecap = false;
 let progressResponse;
 const recapEvent = choice => `data: ${JSON.stringify({ choices: [choice] })}\n\n`;
 const check = (label, value) => { assert.ok(value, label); checks++; console.log('PASS ' + label); };
+const unpack = result => Array.isArray(result.results) && result.results[0]?.status ? result.results[0] : result;
 const server = http.createServer((req, res) => {
   const name = req.url.split('?')[0] === '/' ? '/index.html' : req.url.split('?')[0], file = path.resolve(ROOT, '.' + decodeURIComponent(name));
   if (name === '/recap-progress/v1/chat/completions' && req.method === 'POST') {
@@ -35,7 +36,6 @@ const server = http.createServer((req, res) => {
     requests.push(body);
     if (route.request().url().endsWith('/embeddings')) throw new Error('本地关键词检索不应请求向量');
     const toolResults = body.messages.filter(message => message.role === 'tool').map(message => JSON.parse(message.content));
-    const unpack = result => Array.isArray(result.results) && result.results[0]?.status ? result.results[0] : result;
     const values = toolResults.map(unpack), found = values.find(result => Array.isArray(result.results) && result.results.some(hit => hit.recordId));
     const read = values.find(result => typeof result.text === 'string' && result.recordId);
     let message = { role: 'assistant', content: '继续此刻的剧情。' };
@@ -52,6 +52,11 @@ const server = http.createServer((req, res) => {
         const hit = found.results.find(hit => stage === 'rp' ? hit.recordId === 'rp:a1' : hit.role === 'user');
         assert.ok(hit, '真实原文命中'); message = call('tool_read_history', { recordId: hit.recordId, startChar: hit.startChar, length: 1800 });
       } else message.content = stage === 'rp' ? '她核对了借用记录，钥匙编号是 K731。' : '{"messages":[{"type":"text","content":"只是借伞，我记得。"}]}';
+    } else if (stage === 'day-rp' || stage === 'day-wechat') {
+      const page = values.findLast(result => result.date === '2025-03-23');
+      if (!page || page.nextCursor) message = call('tool_read_history_day', { date: '2025.03.23',
+        channel: stage === 'day-wechat' ? 'wechat' : 'all', ...(page?.nextCursor ? { cursor: page.nextCursor } : {}) });
+      else message.content = stage === 'day-wechat' ? '{"messages":[{"type":"text","content":"我核对了那天的微信原话。"}]}' : '她核对了当天的原始记录。';
     } else if (stage === 'wechat-clear') message.content = '{"messages":[{"type":"text","content":"新的对话。"}]}';
     await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ choices: [{ message, finish_reason: message.tool_calls ? 'tool_calls' : 'stop' }] }) });
   });
@@ -438,6 +443,78 @@ const server = http.createServer((req, res) => {
     check(`${legacy ? '旧版提要的相邻用户消息' : '分段提要与过期镜像'}：微信在地图设定和 RP2 之前`, location.mirroredInPlace
       && positions.every((position, index) => position >= 0 && (!index || position > positions[index - 1])));
   }
+  const longDay = '她把柜台上的东西按顺序记在纸上。'.repeat(128) + '最后确认柜台后的原话。';
+  const datedRecap = '**2025.03.23**\n线索：白色封条\n\n当天后半段。\n\n2025.03.24\n仅微信。\n\n2025.03.26\n日期不明。\n\n2025.02.29\n无效日期。';
+  const dayStartIndex = await page.evaluate(({ datedRecap, longDay }) => {
+    const s = window.__HISTORY_SCOPE__;
+    Object.assign(s.settings, { historyRetrievalEnabled: true, autoRecapTokenLimit: 0 });
+    s.memorySettings.enabled = false;
+    s.currentCharacter.value.geography = { enabled: false };
+    const row = (id, role, content) => ({ id, role, content, isSelf: role === 'user' });
+    const repeatedTurns = (count, label, date) => Array.from({ length: count }, (_, index) => [
+      row(`${label}-u-${index}`, 'user', '玩家原话 ' + index),
+      row(`${label}-a-${index}`, 'assistant', `【2025年03月${date}日 11时】\n${label}剧情原文 ${index}。`)
+    ]).flat();
+    const earlier = repeatedTurns(6, '更早', '22'), later = repeatedTurns(36, '近期', '25');
+    s.chatHistory.value = [...earlier, row('day-transition', 'user', '日期交界的原话。'),
+      row('day-first', 'assistant', '**【2025年03月23日 11时】**\n细节：原文里的白色封条。'),
+      row('day-user', 'user', '玩家接着说封条不能拆。'),
+      row('day-later', 'assistant', '【2025年03月23日 星期日 17时】\n' + longDay), ...later];
+    const mirrors = s.chatHistory.value.map((row, rpIndex) => ({ channel: 'rp', rpIndex, rpMsgId: row.id }));
+    const wx = (id, date, content) => ({ id, channel: 'wechat', role: 'assistant', type: 'text', content, storyAt: window.RPHubWeChatTime.parse(date) });
+    s.replaceWechatTimeline([...mirrors.slice(0, 14), wx('day-wx', '2025-03-23 15:20', '当天下午她发来微信。'),
+      ...mirrors.slice(14, 16), wx('day-tomorrow', '2025-03-24 00:10', '第二天只有微信。'), ...mirrors.slice(16)]);
+    s.replaceStoryRecap({ segments: [
+      { fromTurn: 0, fromWechat: 0, coversThroughTurn: 7, coversWechatCount: 1, text: '2025.03.23\n线索：柜台\n\n当天上半段。' },
+      { fromTurn: 7, fromWechat: 1, coversThroughTurn: 44, coversWechatCount: 2, text: datedRecap }
+    ] });
+    s.resetChatRenderWindow();
+    s.showChatModelSelector.value = true;
+    return 13;
+  }, { datedRecap, longDay });
+  const firstOfDay = page.locator(`[data-chat-index="${dayStartIndex}"]`);
+  check('当天第一条 RP 在长历史的初始渲染窗口之外', await firstOfDay.count() === 0);
+  await panel.getByRole('button', { name: '查看前情提要' }).click();
+  check('提要保留原文换行，只有有效的独立日期成为按钮', await previewBody.textContent() === datedRecap
+    && await previewBody.getByRole('button').count() === 3);
+  await preview.getByRole('button', { name: '跳到 2025-03-24 的 RP 原文' }).click();
+  await preview.getByRole('status').filter({ hasText: '只有可定位的微信记录' }).waitFor();
+  await preview.getByRole('button', { name: '跳到 2025-03-26 的 RP 原文' }).click();
+  await preview.getByRole('status').filter({ hasText: '没有可确认' }).waitFor();
+  check('只含微信或日期无法确认时在预览内提示并保留窗口', await preview.isVisible() && await firstOfDay.count() === 0);
+  await preview.getByRole('button', { name: '跳到 2025-03-23 的 RP 原文' }).press('Enter');
+  await preview.waitFor({ state: 'hidden' });
+  check('手机上从第二段重复日期用键盘回跳，加载旧楼层并定位当日第一条 RP', await firstOfDay.evaluate(row => {
+    const scroll = row.closest('.rp-chat-scroll');
+    const inset = parseFloat(getComputedStyle(scroll).paddingTop);
+    return row.textContent.includes('原文里的白色封条') && document.activeElement === row
+      && Math.abs(row.getBoundingClientRect().top - scroll.getBoundingClientRect().top - inset) < 4;
+  }));
+
+  stage = 'day-rp';
+  const beforeDay = requests.length;
+  await page.evaluate(async () => { const app = window.__APP_PROXY__; app.userInput = '查一下 2025.03.23 当天的原始记录'; await app.sendMessage(); });
+  const rpRequests = requests.slice(beforeDay);
+  const dayPages = rpRequests.at(-1).messages.filter(message => message.role === 'tool').map(message => unpack(JSON.parse(message.content)));
+  const dayResults = dayPages.flatMap(page => page.results);
+  check('RP 真实工具续写按日期直接分页，跨提要段还原 RP 与微信交错原文', rpRequests.length >= 3
+    && rpRequests[0].tools.some(tool => tool.function.name === 'tool_read_history_day')
+    && rpRequests[0].messages.some(message => message.role === 'system' && message.content.includes('直接用 tool_read_history_day'))
+    && !JSON.stringify(rpRequests[0].messages).includes('原文里的白色封条')
+    && [...new Set(dayResults.map(record => record.recordId))].join() === 'rp:day-first,wechat:day-wx,rp:day-user,rp:day-later'
+    && dayResults.some(record => record.recordId === 'rp:day-user' && record.dateBasis === 'between_same_day_anchors')
+    && dayResults.filter(record => record.recordId === 'rp:day-later').map(record => record.text).join('').endsWith(longDay)
+    && dayPages.at(-1).nextCursor === null);
+  stage = 'day-wechat';
+  const beforeDayWechat = requests.length;
+  await page.evaluate(async () => {
+    const app = window.__APP_PROXY__; await app.openWechat(); app.wechatInput = '3月23日下午你在微信怎么说的？';
+    await app.sendWechatMessage();
+  });
+  const dayWechat = requests.at(-1).messages.filter(message => message.role === 'tool').map(message => unpack(JSON.parse(message.content))).at(-1);
+  check('微信实际工具调用也可按天读取，渠道筛选只返回当天微信', requests.length === beforeDayWechat + 2
+    && requests[beforeDayWechat].tools.some(tool => tool.function.name === 'tool_read_history_day')
+    && dayWechat?.results.length === 1 && dayWechat.results[0].recordId === 'wechat:day-wx');
   check('0 JavaScript异常', errors.length === 0); console.log(`${checks}/${checks} passed`);
 })().catch(async error => { console.error(error); console.error({ errors, requestCount: requests.length }); fs.writeFileSync(path.join(OUT, 'requests.json'), JSON.stringify(requests, null, 2)); if (page) await page.screenshot({ path: path.join(OUT, 'failure.png') }); process.exitCode = 1; })
   .finally(async () => { progressResponse?.destroy(); await browser?.close(); server.close(); });

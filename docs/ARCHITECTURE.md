@@ -27,7 +27,7 @@
 | 2 | `assets/js/core-utils.js` | `RPHubUtils` / `RPHubCardUtils` / `RPHubConfig` | 通用工具、角色卡处理、基础配置（API 提供商、主动工具常量、UI 选项） |
 | 3 | `assets/js/api-utils.js` | `RPHubApiUtils` / `RPHubApiClient` | API 端点拼接、OpenAI 兼容请求（流式） |
 | 3.4 | `assets/js/wechat-media.js` | `RPHubWeChatMedia` | 图片意图、独立 Blob 资源、缩略图、本地素材与程序绘图 |
-| 3.41 | `assets/js/history-retrieval.js` | `RPHubHistoryRetrieval` | 压缩后历史原文的本地关键词检索、字符范围与来源规则 |
+| 3.41 | `assets/js/history-retrieval.js` | `RPHubHistoryRetrieval` | 压缩后历史原文的本地关键词检索、按剧情日分页、字符范围与来源规则 |
 | 3.45 | `assets/js/wechat-document-search.js` | `RPHubWeChatSearch` | grep 式查询解析与跨块扫描打分、摘录生成（纯函数，无存储依赖） |
 | 3.46 | `assets/js/wechat-documents.js` | `RPHubWeChatDocuments` | 文本附件分块、编码检测、资源库读写、按字符定位；`search` 转调检索引擎 |
 | 3.5 | `assets/js/wechat-protocol.js` | `RPHubWeChatProtocol` | 微信分段/空回/图片意图协议与容错解析（见 §7） |
@@ -197,6 +197,7 @@ index.html 与 app.js 的调用清单各加一行），return 里暴露模板需
 - 手动和自动压缩都只处理最后保留段末尾至新切点之间的原文，生成独立的一段提要。自动压缩在 RP 回复成功且超过输入 Token 阈值时尝试，默认阈值为 0（关闭），缓存命中计入输入。手动和自动共用压缩模型，默认跟随当前聊天模型。详见 [模型请求调试与压缩](./history-retrieval-and-debug.md#1-使用入口)。
 - 素材以 `wechat_timeline` 的 RP 镜像排序，以 `chatHistory` 供给 RP 正文。压缩前载入对应分支的时间线并对齐镜像。
 - 每段前情提要内部按剧情日写日期、线索和详尽正文。同一天处于多个压缩段时分别记在各段。明确的 RP 场景日期和微信剧情发送时间作为日期依据。详见 [压缩素材与输出](./history-retrieval-and-debug.md#2-每层总结究竟读什么)。
+- 提要里的日期回跳与模型的按日读取共用原文日期归属和分支时间线。没有日期的记录只在两个同日时标之间推定，保留关键词检索入口。详见 [按剧情日读取](./history-retrieval-and-debug.md#按剧情日读取)。
 
 ### 8.2 注入与去重
 

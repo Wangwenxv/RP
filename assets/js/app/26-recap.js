@@ -33,6 +33,15 @@
         const recapPreviewIndex = ref(0);
         const recapEditDraft = ref(null);
         const recapMutationPending = ref(false);
+        const recapDateJumpPending = ref(false);
+        const recapDateJumpStatus = ref('');
+        let recapDateJumpEpoch = 0;
+        const resetRecapDateJump = () => {
+            recapDateJumpEpoch++;
+            recapDateJumpPending.value = false;
+            recapDateJumpStatus.value = '';
+        };
+        watch(recapPreviewIndex, resetRecapDateJump);
         const segmentsOf = recap => Array.isArray(recap?.segments) ? recap.segments
             : recap?.text ? [{ ...recap, fromTurn: 0, fromWechat: 0 }] : [];
         const recapSegments = computed(() => segmentsOf(storyRecap.value));
@@ -49,6 +58,7 @@
         const openRecapPreview = () => {
             if (!recapPreviewDialog.value || (!isRecapGenerating.value && !recapSegments.value.length)) return;
             recapPreviewError.value = '';
+            resetRecapDateJump();
             recapEditDraft.value = null;
             recapReasoningPreference.value = null;
             recapPreviewIndex.value = Math.max(0, recapSegments.value.length - 1);
@@ -59,6 +69,7 @@
             recapPreviewDialog.value?.close();
             recapPreviewOpen.value = false;
             recapEditDraft.value = null;
+            resetRecapDateJump();
         };
         __s.storyRecap = storyRecap;
         __s.isRecapGenerating = isRecapGenerating;
@@ -70,6 +81,8 @@
         __s.recapPreviewSegment = previewSegment;
         __s.recapEditDraft = recapEditDraft;
         __s.recapMutationPending = recapMutationPending;
+        __s.recapDateJumpPending = recapDateJumpPending;
+        __s.recapDateJumpStatus = recapDateJumpStatus;
         __s.startRecapEdit = () => {
             if (previewSegment.value && !isRecapGenerating.value && !recapMutationPending.value) recapEditDraft.value = previewSegment.value.text;
         };
@@ -78,6 +91,53 @@
         __s.closeRecapPreview = closeRecapPreview;
         __s.recapPreviewText = computed(() => isRecapGenerating.value
             ? cleanRecapBody(recapStreamOutput.value.main) : previewSegment.value?.text || '');
+        __s.recapPreviewParts = computed(() => {
+            const text = __s.recapPreviewText.value;
+            if (isRecapGenerating.value) return [{ text }];
+            const parts = [];
+            let start = 0;
+            for (const match of text.matchAll(/^[^\r\n]+/gm)) {
+                const date = wxTime.parseDateHeading(match[0]);
+                if (date === null) continue;
+                if (match.index > start) parts.push({ text: text.slice(start, match.index) });
+                parts.push({ text: match[0], date: wxTime.formatDate(date) });
+                start = match.index + match[0].length;
+            }
+            if (start < text.length) parts.push({ text: text.slice(start) });
+            return parts;
+        });
+        __s.jumpToRecapDate = async date => {
+            if (!recapPreviewOpen.value || recapDateJumpPending.value || isRecapGenerating.value
+                || recapEditDraft.value !== null || recapMutationPending.value || __s.isConversationClearing?.value) return;
+            const epoch = ++recapDateJumpEpoch, scope = recapScopeId(), revision = __s.conversationRevision;
+            const segment = previewSegment.value;
+            const active = () => epoch === recapDateJumpEpoch && scope === recapScopeId() && revision === __s.conversationRevision
+                && __s.currentView.value === 'chat' && recapPreviewDialog.value?.open && previewSegment.value === segment
+                && !isRecapGenerating.value && !__s.isConversationClearing?.value;
+            recapDateJumpPending.value = true;
+            recapDateJumpStatus.value = '';
+            try {
+                await __s.ensureWechatTimelineLoaded(false, true);
+                if (!active()) return;
+                const { target, hasWechat } = __s.findRpOnHistoryDay(date);
+                if (!target) {
+                    recapDateJumpStatus.value = hasWechat ? `${date} 只有可定位的微信记录。` : `当前分支没有可确认属于 ${date} 的原文。`;
+                    return;
+                }
+                const moved = await __s.scrollToChatMessage(target.index, {
+                    isCurrent: () => active() && __s.chatHistory.value[target.index] === target.message,
+                    onReady: () => {
+                        closeRecapPreview();
+                        __s.showChatModelSelector.value = false;
+                    }
+                });
+                if (!moved && active()) recapDateJumpStatus.value = '原文位置已变动，请再点一次日期。';
+            } catch (error) {
+                if (active()) recapDateJumpStatus.value = `定位原文失败：${error.message}`;
+            } finally {
+                if (epoch === recapDateJumpEpoch) recapDateJumpPending.value = false;
+            }
+        };
         __s.recapPreviewReasoning = computed(() => isRecapGenerating.value
             ? combineReasoning(recapStreamReasoning.value, recapStreamOutput.value.rawCot) : previewSegment.value?.reasoning || '');
         __s.recapReasoningOpen = recapReasoningOpen;
@@ -246,6 +306,7 @@
             }
             return entries.concat(rpEntries.slice(nextRp));
         };
+        __s.getStoryHistoryTimeline = () => buildRecapTimeline(true);
 
         const computeRecapCoverage = (timeline = buildRecapTimeline()) => {
             const setting = __s.settings.storyRecapKeepTurns;
@@ -285,12 +346,8 @@
         const recapRpTimeLabel = (body) => {
             const time = wxTime.rpTime(body);
             if (time !== null) return `【RP 场景时间：${wxTime.format(time)}】\n`;
-            const first = body.split(/\r?\n/, 1)[0].trim().replace(/^【(.*)】$/, '$1');
-            const parts = first.replace(/[年.]/g, '-').replace('月', '-').replace(/日$/, '').match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
-            if (!parts) return '';
-            const [, year, month, day] = parts;
-            const date = wxTime.parse(`${year}-${month.padStart(2, '0')}-${day.padStart(2, '0')} 00:00`);
-            return date === null ? '' : `【RP 场景日期：${wxTime.format(date).slice(0, 10)}】\n`;
+            const date = wxTime.parseDateHeading(body.split(/\r?\n/, 1)[0]);
+            return date === null ? '' : `【RP 场景日期：${wxTime.formatDate(date)}】\n`;
         };
 
         /**

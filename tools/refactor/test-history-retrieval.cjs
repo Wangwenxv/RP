@@ -6,6 +6,8 @@ const plain = value => JSON.parse(JSON.stringify(value));
 function harness() {
   let scopeId = 'branch-a', reads = 0;
   const c = vm.createContext({ window: {}, console, DOMException, AbortController,
+    ref: value => ({ value }), computed: get => ({ get value() { return get(); } }), watch() {},
+    getMainDb: () => true, getScopedStoredValue: async () => null,
     stripUiTemplateUpdateBlock: text => text.replace(/<ui_template_updates>[\s\S]*?<\/ui_template_updates>/g, '') });
   for (const file of ['built-in-content.js', 'wechat-time.js', 'wechat-protocol.js', 'wechat-media.js', 'history-retrieval.js']) vm.runInContext(read(file), c);
   c.window.RPHubUtils = { parseCot: text => ({ main: text.replace(/<cot>[\s\S]*?<\/cot>/g, '') }) };
@@ -19,12 +21,17 @@ function harness() {
     ensureWechatTimelineLoaded: async () => { reads++; }, yieldToUi: async () => {},
     stripDisabledImageGenContext: text => text, stripNextResponsePrompt: text => text, stripUiTemplateContextInjection: text => text,
     wechatImageRecordText: c.window.RPHubWeChatMedia.imageRecordText,
+    createRpMirrorIndexLookup: () => item => item.rpMsgId
+      ? s.chatHistory.value.findIndex(message => message.id === item.rpMsgId) : item.rpIndex,
     buildConversationTurnSnapshot: history => ({ turns: Array.from({ length: Math.ceil(history.length / 2) }, (_, index) => ({ turn: index + 1, sourceIndexes: [index * 2, index * 2 + 1] })) }) };
-  vm.runInContext(read('app/34-history-retrieval.js'), c); c.window.RPHubAppSections.historyRetrieval(s);
+  for (const [file, section] of [['26-recap.js', 'recap'], ['34-history-retrieval.js', 'historyRetrieval']]) {
+    vm.runInContext(read('app/' + file), c); c.window.RPHubAppSections[section](s);
+  }
   const call = (name, args) => ({ id: name, type: 'function', function: { name, arguments: JSON.stringify(args) } });
   return { c, s, call, reads: () => reads, scope: value => { scopeId = value; },
     search: (query, budget, signal) => s.executeHistoryRetrievalTool(call('tool_search_history', { query }), signal, budget),
-    read: (args, budget, signal) => s.executeHistoryRetrievalTool(call('tool_read_history', args), signal, budget) };
+    read: (args, budget, signal) => s.executeHistoryRetrievalTool(call('tool_read_history', args), signal, budget),
+    day: (args, budget, signal) => s.executeHistoryRetrievalTool(call('tool_read_history_day', args), signal, budget) };
 }
 function seed(h) {
   h.s.chatHistory.value = [{ id: 'u1', role: 'user', content: '钥匙只是暂借，我没有答应留宿。' },
@@ -111,8 +118,8 @@ test('微信允许超过四次原文检索，字符预算仍有效且RP次数限
 });
 test('参数拒绝跨角色字段、非法渠道/范围和未知工具；关闭检索保留旧工具，按需工具不被强制调用', async () => {
   const h = harness(); seed(h); const tools = h.s.getEnabledActiveTools();
-  assert.equal(tools.length, 2); assert.equal(h.s.shouldRequireActiveToolCall(tools), false);
-  assert.equal(h.s.buildActiveToolDefinitions(tools).length, 2);
+  assert.equal(tools.length, 3); assert.equal(h.s.shouldRequireActiveToolCall(tools), false);
+  assert.equal(h.s.buildActiveToolDefinitions(tools).length, 3);
   assert.equal(h.s.parseNativeActiveToolCall(h.call('tool_other', {}), []).oldParser, true);
   for (const raw of [{ query: '钥匙', scopeId: 'other' }, { query: '钥匙', channel: 'other' }, { query: '' }])
     await assert.rejects(h.s.executeHistoryRetrievalTool(h.call('tool_search_history', raw), undefined, h.s.createHistoryRetrievalBudget()));
@@ -123,4 +130,97 @@ test('微信关闭后仍严格载入当前分支；读取失败不能把旧内�
   const h = harness(); seed(h); h.s.currentCharacter.value.wechatEnabled = false;
   h.s.ensureWechatTimelineLoaded = async (force, strict) => { assert.equal(strict, true); throw new Error('磁盘读取失败'); };
   await assert.rejects(h.search('钥匙'), /磁盘读取失败/);
+});
+
+test('按日读取复用提要顺序和玩家回跳的日期归属；漏写时标按两端同日推定', async () => {
+  const h = harness(), clock = h.c.window.RPHubWeChatTime;
+  h.s.chatHistory.value = [
+    { id: 'r1', role: 'assistant', content: '<cot>隐藏推测</cot>\n**【2025年03月23日 11时】**\n她把钥匙放在桌上。' },
+    { id: 'u1', role: 'user', content: '我拿过那把钥匙。' },
+    { id: 'r2', role: 'assistant', content: '她点了点头，然后打开抽屉。' },
+    { id: 'r3', role: 'assistant', content: '【2025年03月23日 星期日 23时】\n她收好钥匙。' },
+    { id: 'u2', role: 'user', content: '日期边界附近的剧情。' },
+    { id: 'r4', role: 'assistant', content: '【2025.03.25】\n第三天上午。' }
+  ];
+  h.s.wechatTimeline.value = [
+    { channel: 'rp', rpIndex: 5, rpMsgId: 'r1' },
+    { channel: 'rp', rpIndex: 3, rpMsgId: 'removed-rp' },
+    { id: 'w1', channel: 'wechat', role: 'assistant', type: 'text', content: '问了哪把钥匙', storyAt: clock.parse('2025-03-23 11:30:15') },
+    { channel: 'rp', rpMsgId: 'r2' },
+    { id: 'legacy', channel: 'wechat', role: 'user', type: 'text', content: '旧微信回应', ts: Date.UTC(2026, 11, 9) },
+    { channel: 'rp', rpMsgId: 'r3' },
+    { channel: 'rp', rpMsgId: 'u2' },
+    { id: 'w2', channel: 'wechat', role: 'assistant', type: 'text', content: '午夜以后的消息', storyAt: clock.parse('2025-03-24 00:00:15') },
+    { channel: 'rp', rpMsgId: 'r4' }
+  ];
+  const page = await h.day({ date: '2025.03.23' });
+  assert.deepEqual(plain(page.results.map(record => record.recordId)), ['rp:r1', 'wechat:w1', 'rp:u1', 'rp:r2', 'wechat:legacy', 'rp:r3']);
+  assert.equal(page.date, '2025-03-23'); assert.equal(page.undatedRecords, 1); assert.equal(page.nextCursor, null);
+  assert.equal(page.results[1].time, '2025-03-23 11:30:15');
+  for (const item of page.results.slice(2, 5)) {
+    assert.equal(item.dateBasis, 'between_same_day_anchors'); assert.equal(item.time, undefined);
+  }
+  assert.doesNotMatch(JSON.stringify(page), /隐藏推测|日期边界附近|午夜以后|2026-12-09/);
+  assert.equal(h.s.findRpOnHistoryDay('2025-03-23').target.index, 0);
+  assert.deepEqual(plain(h.s.findRpOnHistoryDay('2025-03-24')), { hasWechat: true });
+  assert.equal(h.s.findRpOnHistoryDay('2025-03-25').target.message.id, 'r4');
+  assert.deepEqual(plain((await h.day({ date: '2025年3月23日', channel: 'wechat' })).results.map(item => item.recordId)), ['wechat:w1', 'wechat:legacy']);
+  assert.equal((await h.day({ date: '2026-12-09' })).status, 'empty');
+  assert.equal((await h.search('日期边界')).results[0].recordId, 'rp:u2');
+});
+
+test('相对日、现实时间和缺少另一侧时标的旧消息维持未定；日期页不会误读别日游标', async () => {
+  const h = harness(), clock = h.c.window.RPHubWeChatTime;
+  h.s.chatHistory.value = [
+    { id: 'a1', role: 'assistant', content: '【2025年03月23日 11时】\n第一条。' },
+    { id: 'a2', role: 'assistant', content: '【第2日 11时】\n相对日。' },
+    { id: 'u1', role: 'user', content: '我从商店离开。' },
+    { id: 'a3', role: 'assistant', content: '### **2025.03.23**\n回到当前日。' },
+    { id: 'u2', role: 'user', content: '明天是 2025.03.24。' }
+  ];
+  h.s.wechatTimeline.value = [{ id: 'legacy', channel: 'wechat', role: 'user', type: 'text', content: '现实时间', ts: clock.parse('2025-03-23 10:00') }];
+  const current = await h.day({ date: '2025-03-23' });
+  assert.deepEqual(plain(current.results.map(record => record.recordId)), ['rp:a1', 'rp:a3']);
+  assert.equal(current.undatedRecords, 4);
+  await assert.rejects(h.day({ date: '2025-03-24', cursor: { recordId: 'rp:a1', startChar: 0 } }), /从当天首页/);
+  await assert.rejects(h.day({ date: '2025-02-29' }), /完整有效/);
+  await assert.rejects(h.day({ date: '2025-03-23', cursor: { recordId: 'rp:a1', startChar: 0, branch: 'b' } }), /原样传入/);
+});
+
+test('独立消息的倒叙按首行日期读取，同一条消息内部的日期保留在它的正文里', async () => {
+  const h = harness();
+  h.s.chatHistory.value = [
+    { id: 'now', role: 'assistant', content: '【2025年03月23日 11时】\n她走进图书馆。' },
+    { id: 'past', role: 'assistant', content: '**【2025年03月15日 09时】**\n那天她在这里借了书。' },
+    { id: 'back', role: 'assistant', content: '【2025年03月23日 星期日 11时】\n她翻出借记卡。\n\n【2025年03月15日 10时】\n这是同一条回复里的补叙。' }
+  ];
+  const past = await h.day({ date: '2025.03.15' });
+  assert.deepEqual(plain(past.results.map(record => record.recordId)), ['rp:past']);
+  assert.equal(h.s.findRpOnHistoryDay('2025-03-15').target.index, 1);
+  const now = await h.day({ date: '2025.03.23' });
+  assert.deepEqual(plain(now.results.map(record => record.recordId)), ['rp:now', 'rp:back']);
+  assert.match(now.results[1].text, /这是同一条回复里的补叙/);
+});
+
+test('日期页可连续读完长原文，不切断表情或跳过记录，并复用会话与结果预算', async () => {
+  const h = harness();
+  const text = '【2025年03月23日 11时】\n' + '😺"\\\n'.repeat(640) + '末句藏在原文里。';
+  h.s.chatHistory.value = [{ id: 'long', role: 'assistant', content: text },
+    { id: 'next', role: 'assistant', content: '【2025年03月23日 12时】\n后续原文。' }];
+  const pages = [], args = { date: '2025-03-23' };
+  let cursor, pageCount = 0;
+  do {
+    assert.ok(++pageCount <= 12, '分页游标应走到原文结尾');
+    const page = await h.day({ ...args, ...(cursor ? { cursor } : {}) }, h.s.createHistoryRetrievalBudget());
+    assert.ok(JSON.stringify(page).length <= 3000);
+    pages.push(...page.results); cursor = page.nextCursor;
+  } while (cursor);
+  assert.equal(pages.filter(part => part.recordId === 'rp:long').map(part => part.text).join(''), text);
+  assert.ok(pages.length > 2);
+  assert.ok(pages.every(part => !/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/.test(part.text)));
+  assert.equal(pages.at(-1).recordId, 'rp:next');
+  const budget = h.s.createHistoryRetrievalBudget(); budget.used = 11999;
+  await assert.rejects(h.day(args, budget), /12000 字符预算/);
+  const outdated = h.s.createHistoryRetrievalBudget(); h.scope('branch-b');
+  await assert.rejects(h.day(args, outdated), { name: 'AbortError' });
 });

@@ -181,9 +181,31 @@ test('RP 首行完整公历时间自动继承；无年份、架空历法与正�
   h.s.chatHistory.value.push({ id: 'rp1', role: 'assistant', content: '【2023年08月01日 07时】\n她醒了' });
   await h.s.openWechat(); h.s.wechatBurstMode.value = true; await h.send('早');
   assert.equal(h.s.wechatClockLabel.value, '2023-08-01 07:00:00');
-  h.s.chatHistory.value.push({ id: 'rp2', role: 'assistant', content: '【2023年08月01日 09时】\n她下课了' });
+  h.s.chatHistory.value.push({ id: 'rp2', role: 'assistant', content: '**【2023年08月01日 星期二 09时】**\n她下课了' });
   await h.s.recordRpMessages(); await h.send('下课了吗');
   assert.equal(h.s.wechatClockLabel.value, '2023-08-01 09:00:00');
+});
+test('RP 公历首行补正星期，保留日期、时刻、加粗、思考与后续正文', () => {
+  const { T } = harness();
+  const body = '\r\n\r\n她拿起手机。\r\n【2025年03月24日 12时】';
+  const cases = [
+    ['【2025年03月23日 11时】', '【2025年03月23日 星期日 11时】', '2025-03-23 11:00'],
+    ['【2025年03月24日（周三）08时】', '【2025年03月24日 星期一 08时】', '2025-03-24 08:00'],
+    ['【2024-02-29 23:59 星期五】', '【2024-02-29 星期四 23:59】', '2024-02-29 23:59'],
+    ['<cot>【2030年01月01日 22时】</cot>\r\n**【2025年03月23日 11时36分】**  ',
+      '<cot>【2030年01月01日 22时】</cot>\r\n**【2025年03月23日 星期日 11时36分】**  ', '2025-03-23 11:36']
+  ];
+  for (const [source, expected, time] of cases) {
+    const result = T.addRpWeekday(source + body);
+    assert.equal(result, expected + body);
+    assert.equal(T.addRpWeekday(result), result);
+    assert.equal(T.format(T.rpTime(result)), time);
+  }
+  for (const first of ['【2025年02月29日 11时】', '【2025年03月23日 24时】', '【第2日 07时】',
+    '【03月23日 11时】', '【承和三年八月初七 辰时】', '【星历317年04月12日 19时】',
+    '她说：“【2025年03月23日 11时】”', '<think>【2025年03月23日 11时】</think>', '```text']) {
+    assert.equal(T.addRpWeekday(first + body), first + body);
+  }
 });
 test('首次旧现实记录可重新锚定到剧情日期，旧 ts 不重写', async () => {
   const h = harness(), ts = Date.now();
@@ -199,7 +221,7 @@ test('江拾中文开场在首次RP请求和微信中共用16:15，粗粒度后�
   h.s.chatHistory.value.push({ id: 'opening', role: 'assistant', content: card.data.first_mes });
   assert.equal(h.s.wechatClockLabel.value, '2025-11-30 16:15:00');
   assert.match(h.s.buildRpStoryClockPrompt(), /2025-11-30 16:15/);
-  assert.match(h.s.buildRpStoryClockPrompt(), /正文首行写完整公历时标/);
+  assert.match(h.s.buildRpStoryClockPrompt(), /正文首行写完整公历时标【YYYY年MM月DD日 星期几 HH时MM分】/);
   await h.s.openWechat(); h.s.wechatBurstMode.value = true; await h.send('门口旁边就有饮水机');
   assert.equal(h.T.format(h.s.wechatTimeline.value.at(-1).storyAt), '2025-11-30 16:15');
   h.s.chatHistory.value.push({ id: 'later', role: 'assistant', content: '【十一月末 16时】\n她仍在门口。' });

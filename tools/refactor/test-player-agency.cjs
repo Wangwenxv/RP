@@ -220,7 +220,7 @@ test('日条目压缩提供 RP 时标和微信剧情时间，跨日保留顺序�
   const time = h.c.window.RPHubWeChatTime;
   s.chatHistory.value = [
     { role: 'user', content: '老师说比赛可能在 2025.03.12。' },
-    { role: 'assistant', content: '<cot>幕外内容</cot>\n【2025年03月05日 16时40分】\n老师通知下周比赛，需要两人组队。' },
+    { role: 'assistant', content: '<cot>幕外内容</cot>\n**【2025年03月05日 星期三 16时40分】**\n老师通知下周比赛，需要两人组队。' },
     { role: 'user', content: '【2025.3.6】\n我还没找到队友。' },
     { role: 'assistant', content: '【2025.02.29】\n林晚提议下节课前问同学。' }
   ];

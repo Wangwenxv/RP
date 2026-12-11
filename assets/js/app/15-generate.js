@@ -737,6 +737,9 @@
                         log: true,
                         collect: styleFilterHits
                     });
+                    if (!continuingAssistantMessage || continuationContentStarted) {
+                        assistantMessage.content = window.RPHubWeChatTime.addRpWeekday(assistantMessage.content);
+                    }
                     const previousHits = continuingAssistantMessage && Array.isArray(assistantMessage.styleFilterHits)
                         ? assistantMessage.styleFilterHits
                         : [];

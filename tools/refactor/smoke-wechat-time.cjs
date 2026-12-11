@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const { chromium } = require('playwright-core');
 const ROOT = path.resolve(__dirname, '../..'), OUTPUT = path.join(ROOT, 'tmp', 'wechat-time');
 const errors = [], requests = [];
+let rpOutput = '';
 const server = http.createServer((req, res) => {
   const file = path.resolve(ROOT, '.' + decodeURIComponent(req.url.split('?')[0] === '/' ? '/index.html' : req.url.split('?')[0]));
   if (!file.startsWith(ROOT + path.sep) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) return res.writeHead(404).end();
@@ -31,8 +32,17 @@ const check = (label, value) => { assert.ok(value, label); checks++; console.log
     });
     await page.route('**/models', route => route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[{"id":"mock"}]}' }));
     await page.route('**/chat/completions', async route => {
-      requests.push(route.request().postDataJSON());
-      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ choices: [{ message: { role: 'assistant', content: '{"messages":[{"type":"text","content":"刚才在忙","delayMinutes":60},{"type":"text","content":"现在有空了"}]}' }, finish_reason: 'stop' }] }) });
+      const request = route.request().postDataJSON();
+      requests.push(request);
+      const content = rpOutput || '{"messages":[{"type":"text","content":"刚才在忙","delayMinutes":60},{"type":"text","content":"现在有空了"}]}';
+      if (rpOutput && request.stream) {
+        const chunks = [
+          { delta: { content: content.slice(0, 13) } },
+          { delta: { content: content.slice(13) }, finish_reason: 'stop' }
+        ].map(choice => `data: ${JSON.stringify({ choices: [choice] })}\n\n`);
+        return route.fulfill({ contentType: 'text/event-stream', body: chunks.join('') + 'data: [DONE]\n\n' });
+      }
+      return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ choices: [{ message: { role: 'assistant', content }, finish_reason: 'stop' }] }) });
     });
     await page.goto(`http://127.0.0.1:${server.address().port}/`, { waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => window.__LAYOUT_READY__, { timeout: 60000 });
@@ -117,6 +127,26 @@ const check = (label, value) => { assert.ok(value, label); checks++; console.log
     await wx.getByRole('button', { name: '关闭时间选择', exact: true }).click();
     await page.screenshot({ path: path.join(OUTPUT, 'wechat-time-mobile.png'), animations: 'disabled' });
     check('手机输入区和时间按钮均可操作', await wx.getByRole('textbox', { name: '微信消息', exact: true }).isVisible() && await wx.getByRole('button', { name: '选择发送时间', exact: true }).isVisible());
+
+    await page.evaluate(() => window.__APP_PROXY__.closeWechat());
+    for (const [stream, rawStamp, stamp, time] of [
+      [false, '【2025年03月23日 11时】', '【2025年03月23日 星期日 11时】', '2025-03-23 11:00:00'],
+      [true, '【2025年03月24日 星期三 08时】', '【2025年03月24日 星期一 08时】', '2025-03-24 08:00:00']
+    ]) {
+      rpOutput = `${rawStamp}\n\n她打开窗户。`;
+      const saved = await page.evaluate(async ({ stream, stamp, time }) => {
+        const app = window.__APP_PROXY__;
+        Object.assign(app.settings, { apiUrl: 'https://mock.local/v1', apiKey: 'fixture', model: 'mock', stream });
+        app.presets.find(preset => preset.name === '时间戳').enabled = true;
+        app.userInput = '看她接下来做什么。';
+        await app.sendMessage();
+        const stored = await window.RPHubStorage.getScopedStoredValue('chat', app.currentCharacter.uuid);
+        return stored.at(-1).content === `${stamp}\n\n她打开窗户。` && app.wechatClockLabel === time;
+      }, { stream, stamp, time });
+      const rendered = await page.locator('[data-role="assistant"]').last().textContent();
+      check(`${stream ? '流式' : '整包'} RP 回复补正星期并显示、保存，微信仍继承时刻`, saved && rendered.includes(stamp));
+    }
+    check('实际 RP 请求中的时间戳预设要求写星期', requests.at(-1).messages.some(message => message.content.includes('【2023年08月01日 星期二 07时】')));
     check('Vue 页面无运行时异常', errors.length === 0);
     console.log(`${checks} browser checks passed`);
   } finally { if (browser) await browser.close(); await new Promise(resolve => server.close(resolve)); }

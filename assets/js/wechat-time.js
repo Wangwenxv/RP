@@ -24,6 +24,15 @@
         return `${String(date.getUTCFullYear()).padStart(4, '0')}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}`
             + ` ${pad(date.getUTCHours())}:${pad(date.getUTCMinutes())}${seconds ? ':' + pad(date.getUTCSeconds()) : ''}`;
     }
+    function parseDate(value) {
+        if (typeof value !== 'string') return null;
+        const text = value.trim().replace(/^(\d{4})年(\d{1,2})月(\d{1,2})日$/, '$1-$2-$3');
+        const match = /^(\d{4})([-.])(\d{1,2})\2(\d{1,2})$/.exec(text);
+        return match ? parse(`${match[1]}-${pad(match[3])}-${pad(match[4])} 00:00`) : null;
+    }
+    const formatDate = value => format(value).slice(0, 10);
+    const parseDateHeading = line => parseDate(line.trim().replace(/^#{1,6}[ \t]+/, '')
+        .replace(/^(\*\*|__)(.+)\1$/, '$2').trim().replace(/^【(.+)】$/, '$1'));
     // 旧消息保留原来本机日历上的显示；只在首次进入剧情钟时用它作起点。
     function legacyTime(ts) {
         if (!valid(ts)) return null;
@@ -31,12 +40,35 @@
         return parse(`${String(date.getFullYear()).padStart(4, '0')}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`);
     }
     const itemTime = item => valid(item?.storyAt) ? item.storyAt : legacyTime(item?.ts);
+    const rpFirstLine = /^(?<prefix>(?:\s*<\s*(?<thought>think|thinking|cot)\s*>[\s\S]*?<\s*\/\s*\k<thought>\s*>)*\s*)(?<line>[^\r\n]*)/i;
+    const weekdayText = '(?:星期|周)[日天一二三四五六]';
+    const weekdayToken = String.raw`(?:${weekdayText}|（${weekdayText}）|\(${weekdayText}\))`;
+    const rpStamp = new RegExp(
+        String.raw`^(?<bold>\*\*|__)?【(?<date>(?<year>\d{4})(?:年(?<month>\d{1,2})月(?<day>\d{1,2})日|-(?<isoMonth>\d{2})-(?<isoDay>\d{2})))`
+        + String.raw`(?:\s+|\s*${weekdayToken}\s*)(?<clock>(?<hour>\d{1,2})(?:时(?:(?<minute>\d{1,2})分)?|:(?<isoMinute>\d{2})))`
+        + String.raw`(?:\s*${weekdayToken})?】\k<bold>$`
+    );
+    const parseRpStamp = ({ year, month, day, isoMonth, isoDay, hour, minute, isoMinute }) =>
+        parse(`${year}-${pad(month || isoMonth)}-${pad(day || isoDay)} ${pad(hour)}:${pad(minute || isoMinute || 0)}`);
+
+    function addRpWeekday(content) {
+        const { prefix, line } = rpFirstLine.exec(content).groups;
+        const first = line.trimEnd();
+        const match = rpStamp.exec(first);
+        if (!match) return content;
+        const time = parseRpStamp(match.groups);
+        if (time === null) return content;
+        const { date, clock, bold = '' } = match.groups;
+        const stamp = `${bold}【${date} 星期${weekday(time).slice(1)} ${clock}】${bold}`;
+        return prefix + stamp + content.slice(prefix.length + first.length);
+    }
+
     function rpTime(content, reference, origin = reference) {
         // 只读正文首行的当前场景时间。完整公历独立解析，中文和相对日
         // 需要当前分支日历作为参考；不从台词、约定或回忆中取时。
-        const first = String(content || '').replace(/<(?:think|thinking)>[\s\S]*?<\/(?:think|thinking)>/gi, '').trim().split(/\r?\n/)[0];
-        const match = first.match(/^【(\d{4})(?:年(\d{1,2})月(\d{1,2})日|-(\d{2})-(\d{2}))\s+(\d{1,2})(?:时(?:(\d{1,2})分)?|:(\d{2}))】$/);
-        if (match) return parse(`${match[1]}-${pad(match[2] || match[4])}-${pad(match[3] || match[5])} ${pad(match[6])}:${pad(match[7] || match[8] || 0)}`);
+        const first = String(content || '').replace(/<(think|thinking|cot)>[\s\S]*?<\/\1>/gi, '').trim().split(/\r?\n/, 1)[0].trimEnd();
+        const match = rpStamp.exec(first);
+        if (match) return parseRpStamp(match.groups);
         if (!valid(reference) || /[“"「『]|说[：:]|明天|昨天|曾经|回忆|打算|约定/.test(first)) return null;
         const number = text => {
             if (/^\d+$/.test(text)) return Number(text);
@@ -138,5 +170,6 @@
 愿意回复但会先冷静一小时，可输出 {"messages":[{"type":"text","content":"刚才有点生气","delayMinutes":60}]}；连续短回复不用逐条设时间。按人物和场景选择，别每轮无故跳时。
 发送时间代表该条实际发出时的处境。无法安全通信且没有恢复条件时仍按空回协议处理，不得用未来时间捏造解除限制。messages:[] 不推进剧情钟。
 时间字段是内部发送元数据，不要写入气泡正文。程序直接推进剧情并展示消息，不要求玩家在现实中等待。`;
-    window.RPHubWeChatTime = Object.freeze({ parse, valid, sameMinute, format, legacyTime, itemTime, rpTime, anchor, metadata, resolve, elapsed, weekday, annotate, RULE });
+    window.RPHubWeChatTime = Object.freeze({ parse, parseDate, parseDateHeading, valid, sameMinute, format, formatDate,
+        legacyTime, itemTime, rpTime, addRpWeekday, anchor, metadata, resolve, elapsed, weekday, annotate, RULE });
 })();

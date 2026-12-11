@@ -12,7 +12,7 @@
 | 06 | `06-persistence.js` | 聊天记录防抖保存与失败重试、`saveData` 总落盘、`loadData` 启动加载 |
 | 07 | `07-image-gen-autosave.js` | 自动生图开关与任务、生成图重抽/补水合、生图正则同步、`debounce` 与自动保存 |
 | 08 | `08-scoped-uitemplate.js` | `currentCharacter`、角色作用域资源合成（正则/UI 模板）、UI 模板运行时（状态重建、上下文注入、更新应用） |
-| 09 | `09-chat-display-branch.js` | 收藏与角色过滤、聊天渲染窗口与滚动锚点、剧情分支路线图与拖拽、经典记忆查找、压缩率统计、模型标签过滤 |
+| 09 | `09-chat-display-branch.js` | 收藏与角色过滤、聊天渲染窗口与滚动锚点、指定 RP 楼层回跳、剧情分支路线图与拖拽、经典记忆查找、压缩率统计、模型标签过滤 |
 | 10 | `10-methods-core.js` | `showToast`、确认框、正则管线 `processRegex`、Markdown 渲染与消息布局判断 |
 | 11 | `11-methods-models.js` | 模型选择器、连接状态检查、停止生成与中断安全处理 |
 | 12 | `12-methods-chat-send.js` | 聊天图片附件（选择、保存、描述、按需查看）、`sendMessage` 入口、滚到底部、清空对话 |
@@ -29,7 +29,7 @@
 | 23 | `23-lifecycle.js` | 启动 watcher、`onMounted` 初始化全流程、`onBeforeUnmount` 清理（无导出成员，纯副作用） |
 | 24 | `24-late-helpers.js` | 流式正文截断 `processMainContent`、用户人设切换、记忆展示与统计滑块 |
 | 25 | `25-wechat.js` | **微信子系统**：统一时间线、进出微信、上下文、空回、工具续写、回复播放、单条消息编辑/删除与作用域防护 |
-| 26 | `26-recap.js` | RP/微信交错前情提要、覆盖边界、保留原文及短图片描述 |
+| 26 | `26-recap.js` | RP/微信交错前情提要、覆盖边界、保留原文、预览日期与回跳 |
 | 27 | `27-wechat-media.js` | 图片提示与按需目录、相册、实际图片与描述卡片、新图视觉输入、查看工具、图片任务 |
 | 28 | `28-wechat-voice.js` | BreezeBlue 设置/目录、语音合成、单一播放器与作用域校验；批次复用 `27`，详见 [语音交接](./wechat-voice.md) |
 | 29 | `29-wechat-documents.js` | 文本附件、scope 校验、list/search/read 工具、隔离读者续读、预览下载与资源回收；新增附件拖入/输入框适配，详见 [文档交接](./wechat-documents.md)、[grep 检索交接](./wechat-document-search.md) 与 [界面交接](./wechat-layout-and-drop.md) |
@@ -37,7 +37,7 @@
 | 31 | `31-map-library.js` | 地图库、内置地图副本、地图包导入导出 |
 | 32 | `32-full-backup.js` | 整库备份导出、导入预览和恢复 |
 | 33 | `33-conversation-clear.js` | RP/微信本段或全部清空、派生数据事务与晚到请求隔离 |
-| 34 | `34-history-retrieval.js` | RP/微信原文搜索/读取、当前分支来源、临时预算与原生工具包装 |
+| 34 | `34-history-retrieval.js` | RP/微信原文搜索与按日读取、剧情日期归属、当前分支来源、临时预算与原生工具包装 |
 | 35 | `35-world-session.js` | 多角色世界创建、存档、会话、状态、分支、RP 续演与剧情草稿 |
 | 36 | `36-chat-map.js` | 聊天地图抽屉、角色位置与玩家位置入口 |
 | 37 | `37-story-advisor.js` | 单卡 RP 剧情助手，按角色与分支维护页面内会话，选取素材并独立调用聊天模型 |

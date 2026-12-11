@@ -149,6 +149,21 @@
             __s.isLoadingEarlierChatMessages = false;
         };
         __s.loadEarlierChatMessages = loadEarlierChatMessages;
+        __s.scrollToChatMessage = async (index, { isCurrent, onReady }) => {
+            await nextTick();
+            if (!isCurrent()) return false;
+            const hiddenBeforeTarget = hiddenChatMessageCount.value - index;
+            if (hiddenBeforeTarget > 0) await loadEarlierChatMessages(hiddenBeforeTarget + __s.CHAT_RENDER_BATCH_SIZE);
+            const container = __s.chatContainer.value;
+            const target = container?.querySelector(`[data-chat-index="${index}"]`);
+            if (!target?.getClientRects().length || !isCurrent()) return false;
+            onReady();
+            const topInset = Number.parseFloat(getComputedStyle(container).paddingTop) || 0;
+            __s.isChatTopUnlockArmed = false;
+            container.scrollTop += target.getBoundingClientRect().top - container.getBoundingClientRect().top - topInset;
+            target.focus({ preventScroll: true });
+            return true;
+        };
         const handleChatScroll = () => {
             const container = __s.chatContainer.value;
             if (!container || hiddenChatMessageCount.value <= 0) return;

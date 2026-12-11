@@ -427,7 +427,7 @@
 
                     <template v-if="currentCharacter && chatHistory.length > 0">
                     <template v-for="({ msg, index }, displayIndex) in displayedChatMessages" :key="index">
-                    <div ref="messageElements"
+                    <div ref="messageElements" tabindex="-1"
                         :data-role="msg.role"
                         :data-chat-index="index"
                         v-show="!(msg.role === 'assistant' && index === chatHistory.length - 1 && isThinking && !(msg.reasoning || parseCot(msg.content).cot || parseCot(msg.content).main || (msg.toolCalls && msg.toolCalls.length)))"
@@ -2642,7 +2642,7 @@
                                 <span>压缩后按需检索原文</span>
                                 <span class="relative inline-flex items-center"><input v-model="settings.historyRetrievalEnabled" type="checkbox" class="settings-toggle-input sr-only" aria-label="压缩后原文检索"><span class="settings-toggle settings-toggle--compact"></span></span>
                             </label>
-                            <p class="mt-2 text-xs leading-relaxed text-gray-500">RP 和微信可按关键词找回当前分支的历史，再读命中附近原文。无需向量 API；查不到时保持不确定。总结仍提供背景，检索结果只用于本轮核实。</p>
+                            <p class="mt-2 text-xs leading-relaxed text-gray-500">RP 和微信可按剧情日期读取当天原文，也可按关键词核对历史片段。检索只读取当前分支，结果用于本轮核实。</p>
                         </div>
                         <div v-if="memorySettings.enabled"
                             class="settings-fields animate-fade-in">
@@ -2952,7 +2952,7 @@
 
         <!-- Modals -->
 
-        <dialog ref="recapPreviewDialog" id="story-recap-preview" aria-labelledby="story-recap-preview-title" @close="recapPreviewOpen = false; recapEditDraft = null"
+        <dialog ref="recapPreviewDialog" id="story-recap-preview" aria-labelledby="story-recap-preview-title" @close="!$event.currentTarget.open && closeRecapPreview()"
             class="m-auto w-[calc(100vw-1.5rem)] max-w-2xl overflow-hidden rounded-2xl border border-gray-200 bg-white p-0 text-gray-800 shadow-2xl backdrop:bg-black/50 backdrop:backdrop-blur-sm">
             <section class="flex max-h-[85dvh] flex-col">
                 <header class="flex shrink-0 items-center justify-between gap-3 border-b border-gray-100 px-4 py-3 md:px-5">
@@ -2961,6 +2961,7 @@
                         <p v-if="isRecapGenerating" role="status" class="mt-1 text-xs text-primary-700">{{ recapStatusText }} · 预览</p>
                         <p v-else-if="recapPreviewError" role="status" class="mt-1 text-xs text-red-600">{{ recapPreviewError }}</p>
                         <p v-else-if="recapPreviewSegment" class="mt-1 text-xs text-gray-500">本段覆盖 {{ recapPreviewSegment.coversThroughTurn - recapPreviewSegment.fromTurn }} 轮 RP · {{ recapPreviewSegment.coversWechatCount - recapPreviewSegment.fromWechat }} 条微信</p>
+                        <p v-if="recapDateJumpPending || recapDateJumpStatus" role="status" class="mt-1 text-xs text-primary-700">{{ recapDateJumpPending ? '正在定位当天原文…' : recapDateJumpStatus }}</p>
                     </div>
                     <button type="button" autofocus @click="closeRecapPreview" aria-label="关闭前情提要" class="modal-close-button shrink-0">
                         <svg class="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
@@ -2971,7 +2972,7 @@
                 <div v-if="!isRecapGenerating && recapPreviewSegment" class="flex shrink-0 items-center justify-between gap-3 border-b border-gray-100 px-4 py-2 md:px-5">
                     <label class="flex min-w-0 items-center gap-2 text-xs text-gray-600">
                         提要段落
-                        <select v-model.number="recapPreviewIndex" :disabled="recapEditDraft !== null || recapMutationPending" class="min-w-0 rounded-lg border border-gray-200 bg-white px-2 py-1.5">
+                        <select v-model.number="recapPreviewIndex" :disabled="recapEditDraft !== null || recapMutationPending || recapDateJumpPending" class="min-w-0 rounded-lg border border-gray-200 bg-white px-2 py-1.5">
                             <option v-for="(segment, index) in recapSegments" :key="index" :value="index">第 {{ index + 1 }} 段</option>
                         </select>
                     </label>
@@ -2981,8 +2982,8 @@
                             <button type="button" @click="saveRecapEdit" :disabled="!recapEditDraft.trim() || recapMutationPending" class="rounded-lg bg-primary-600 px-2 py-1.5 text-white disabled:opacity-50">保存修改</button>
                         </template>
                         <template v-else>
-                            <button type="button" @click="startRecapEdit" :disabled="recapMutationPending" class="rounded-lg px-2 py-1.5 text-primary-700 hover:bg-primary-50">编辑本段</button>
-                            <button type="button" @click="deleteRecapSegment" :disabled="recapMutationPending" class="rounded-lg px-2 py-1.5 text-red-600 hover:bg-red-50">删除本段</button>
+                            <button type="button" @click="startRecapEdit" :disabled="recapMutationPending || recapDateJumpPending" class="rounded-lg px-2 py-1.5 text-primary-700 hover:bg-primary-50">编辑本段</button>
+                            <button type="button" @click="deleteRecapSegment" :disabled="recapMutationPending || recapDateJumpPending" class="rounded-lg px-2 py-1.5 text-red-600 hover:bg-red-50">删除本段</button>
                         </template>
                     </div>
                 </div>
@@ -3003,7 +3004,14 @@
                     </div>
                     <textarea v-if="recapEditDraft !== null" v-model="recapEditDraft" aria-label="编辑本段提要" :disabled="recapMutationPending"
                         class="min-h-[45dvh] w-full resize-y rounded-xl border border-gray-200 bg-white p-3 text-sm leading-relaxed focus:border-primary-400 focus:outline-none"></textarea>
-                    <div v-else-if="recapPreviewOpen && recapPreviewText" class="whitespace-pre-wrap break-words" data-recap-body>{{ recapPreviewText }}</div>
+                    <div v-else-if="recapPreviewOpen && recapPreviewText" class="whitespace-pre-wrap break-words" data-recap-body>
+                        <template v-for="(part, index) in recapPreviewParts" :key="index">
+                            <button v-if="part.date" type="button" :disabled="recapDateJumpPending" :aria-label="`跳到 ${part.date} 的 RP 原文`"
+                                title="跳到当天 RP 原文" @click="jumpToRecapDate(part.date)"
+                                class="rounded text-left font-semibold text-primary-700 underline decoration-dotted underline-offset-4 hover:text-primary-800 focus-visible:ring-2 focus-visible:ring-primary-400 disabled:opacity-50">{{ part.text }}</button>
+                            <template v-else>{{ part.text }}</template>
+                        </template>
+                    </div>
                     <p v-else-if="recapPreviewOpen" class="text-gray-500">{{ isRecapGenerating ? '等待提要正文…' : '暂无已保存的前情提要' }}</p>
                 </div>
             </section>

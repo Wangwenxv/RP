@@ -187,7 +187,7 @@
         __s.wechatClockStamp = wechatClockStamp;
         __s.buildRpStoryClockPrompt = () => (__s.currentCharacter.value?.characterMemory
             || (__s.currentCharacter.value?.wechatEnabled && wechatClock.value.established))
-            ? `【当前剧情钟】${wechatClockStamp.value}。RP与微信共用此时刻，按它和课表判断她此刻在做什么；微信发送时计入短暂的反应和打字时间，打开微信和请求耗时不推进剧情。若本轮确实推进时间，在正文首行写完整公历时标【YYYY年MM月DD日 HH时MM分】，与实际发生的剧情一致；不要无故跳时或倒退。` : '';
+            ? `【当前剧情钟】${wechatClockStamp.value}。RP与微信共用此时刻，按它和课表判断她此刻在做什么；微信发送时计入短暂的反应和打字时间，打开微信和请求耗时不推进剧情。若本轮确实推进时间，在正文首行写完整公历时标【YYYY年MM月DD日 星期几 HH时MM分】，日期、星期和时刻与实际发生的剧情一致；不要无故跳时或倒退。` : '';
         const wechatSendTimeLabel = computed(() => wechatSendAt.value
             ? `${wxTime.format(wxTime.parse(wechatSendAt.value), true)} 发送` : '自动计时');
         __s.wechatSendTimeLabel = wechatSendTimeLabel;
@@ -2273,7 +2273,7 @@
                     const title = { tool_list_documents: '正在查找历史文件', tool_search_document: '正在搜索文档',
                         tool_read_document: '正在读取原文', tool_document_reader: '正在准备长文阅读',
                         tool_load_image_sending: '正在加载图片素材', tool_view_image: '正在查看历史图片', tool_view_character_reference: '正在核对角色参考图', tool_geo: '正在查询地点与路程',
-                        tool_search_history: '正在检索历史原文', tool_read_history: '正在核对历史原文' }[call.function.name];
+                        tool_search_history: '正在检索历史原文', tool_read_history: '正在核对历史原文', tool_read_history_day: '正在按日期读取原文' }[call.function.name];
                     report({ title, detail: '工具处理中', completed: null, total: null, toolCall: true });
                     try { viewed = call.function.name === 'tool_view_character_reference' ? await __s.executeWechatReferenceTool(call, signal, referenceBudget, report) : recalling ? { content: JSON.stringify(await __s.executeHistoryRetrievalTool(call, signal, historyBudget)) } : call.function.name === 'tool_geo' ? geographyResults.get(call.id) : reading ? await __s.executeWechatDocumentTool(call, signal, documentBudget, report) : loading ? await __s.loadWechatImageSending(call, signal, sendingInfo) : await __s.executeWechatImageTool(call, signal, report, referenceBudget);
                         if (loading && !sendingInfo) sendingInfo = viewed; }
