@@ -60,8 +60,11 @@
         __s.wechatDocumentRecordText = D.recordText;
         __s.deleteWechatDocumentOwner = id => library.purgeOwner(id);
         __s.deleteWechatDocumentScope = id => library.purgeScope(id);
-        __s.deleteWechatDocumentsForMessages = async items => {
-            for (const id of new Set(items.map(item => item.document?.id).filter(Boolean))) await library.remove(id);
+        __s.deleteWechatDocumentsForMessages = async (items, expectedScope) => {
+            for (const id of new Set(items.map(item => item.document?.id).filter(Boolean))) {
+                if (expectedScope && (await library.get(id))?.scopeId !== expectedScope) continue;
+                await library.remove(id);
+            }
         };
         const guard = signal => {
             const target = scope(), epoch = __s.wechatMediaEpoch;

@@ -1,6 +1,6 @@
 # 微信单条消息「编辑 / 删除」优化交接
 
-> 2026-11-23 顶栏新增「复制记录」入口，复制完整微信历史并带姓名/时间与媒体占位；原单条菜单「复制」仍只复制文字正文，两者共用剪贴板兼容逻辑。见 [聊天记录复制交接](./wechat-chat-copy.md)。
+> 2026-12-11 微信消息的操作菜单改为气泡左下角的小铅笔。菜单和顶栏均可进入多选，底栏提供复制和删除。[聊天记录复制交接](./wechat-chat-copy.md)
 
 > 更新：2026-11-03。本文记录本轮改动：让微信气泡和 RP 消息一样可以改、可以删。
 > 上游阅读顺序：[微信与 RP 实现交接](./wechat-and-RP.md) → 本文。全项目结构见 [ARCHITECTURE.md](./ARCHITECTURE.md)。
@@ -24,17 +24,18 @@ wechat_timeline 里的那一条
 
 | 操作 | 行为 |
 | --- | --- |
-| 打开操作菜单 | 每条气泡外侧一个「···」按钮（桌面 hover 变实、触屏常显 0.8 透明度），点击弹出「编辑 / 复制 / 删除」 |
-| 菜单定位 | 按按钮 `getBoundingClientRect` 固定定位：对方消息向右弹、自己的消息向左弹，并夹在视口内；透明遮罩点击即关，滚动也关 |
+| 打开操作菜单 | 点击气泡左下角的小铅笔，文字消息可编辑、复制、多选或删除。附件消息可多选或删除。 |
+| 菜单定位 | 贴着铅笔向下打开，靠近视口底部时向上打开。点外部或滚动均可收起。 |
 | 编辑 | 气泡就地变成编辑框（白底、去气泡尾巴），自动聚焦并把光标放到末尾，随内容长高（上限视口 42%） |
 | 保存 | 「保存」按钮或 `Ctrl/⌘ + Enter`；内容自动去首尾空白；空内容拒绝保存并提示；与原内容相同则提示「消息未改动」 |
 | 取消 | 「取消」按钮或 `Esc`，草稿丢弃，不改时间线 |
 | 复制 | 仅文字消息；写系统剪贴板，成功/失败都有 toast |
 | 删除 | 系统确认框二次确认后移除该条；图片消息的文案额外说明「相册里的原图保留」 |
+| 多选删除 | 用气泡菜单或顶栏进入多选，勾选后点底部「删除」，核对条数并确认。取消确认可继续调整勾选。 |
 
 边界：
 
-- **只开放文字消息的编辑**。图片消息没有可改的文本，表情消息的正文是表情名（改它等于改语义），这两类只有「删除」一项；「复制」同样只给文字。
+- **单条编辑和正文复制针对文字消息**。图片、语音、表情和文件均可参加多选。多选复制沿用各自的文字占位。
 - **生成中禁止改/删**（`isWechatGenerating`）。这一轮的请求体、播放队列、落库都以当时的时间线快照为准，中途改会让气泡与上下文错位；点了只会提示「对方正在回复，等这条发完再改」。
 - 系统消息（`role: 'system'`）不参与，`wechatDisplayItems` 把它们渲染成 `wx-sys`，不带「···」。
 - 取消编辑、关闭面板、切换角色、清空记录都会复位编辑态与菜单，不会把草稿带进下一条。
@@ -58,17 +59,19 @@ wechat_timeline 里的那一条
 
 2026-12-03 分段提要接线。编辑或删除切点之前的微信原文时，`invalidateStoryRecapAfterWechatChange(indexInWechat)` 保留改动之前的完整提要段。从受影响位置起采用当前时间线原文，并取消可能正在读取旧素材的压缩请求。切点之后的变更继续保留已完成的提要。直接编辑已保存的提要正文时，使用 RP 快捷面板「查看前情提要 → 编辑本段」。
 
+批量删除以最早被删消息在原微信序列中的位置裁剪提要。时间线和需要裁剪的提要在同一 IndexedDB 事务里落盘，之后更新界面。写入失败时保留消息及勾选，可再次确认。文件消息删除后清理当前分支不再引用的原文、分块和阅读笔记。相册中的图片原件继续可用。[文本文件管理](./wechat-documents.md)
+
 ## 5. 代码位置
 
 | 文件 | 改动 |
 | --- | --- |
 | `assets/js/app/25-wechat.js` | 状态 `wechatEditingId` / `wechatEditDraft` / `wechatMenu`；新增「单条消息：编辑 / 复制 / 删除」整段：`findWechatMessage`、`canEditWechatMessage`、`wechatMenuTarget`、`wechatMenuStyle`、`openWechatMessageMenu`、`closeWechatMessageMenu`、`autoResizeWechatEdit`、`startWechatEdit`、`cancelWechatEdit`、`saveWechatEdit`、`copyWechatMessageText`、`deleteWechatMessage`；`openWechat` / `closeWechat` / `clearWechatTimeline` 复位编辑态与菜单 |
 | `assets/js/app/26-recap.js` | `invalidateStoryRecapAfterWechatChange`，微信改删后作废覆盖该消息的提要 |
-| `index.html` | `.wx-row` 增加 `is-editing` 态、气泡内编辑块、第 3 个 flex 子项 `.wx-tools`、固定定位的 `.wx-msg-menu` + 遮罩；`main.wx-chat` 的点击/滚动顺手关菜单 |
-| `assets/css/wechat.css` | `.wx-tools` / `.wx-tool-btn` / `.wx-msg-menu*` / `.wx-edit*` 及移动端适配（层级：遮罩 56、菜单 57，压在 `.wx-root` 55 之上、抽屉 58 之下） |
+| `index.html` | 气泡内编辑块、左下角 `.wx-tool-btn`、固定定位的 `.wx-msg-menu` 与遮罩，以及多选工具栏。 |
+| `assets/css/wechat.css` | `.wx-tool-btn`、`.wx-msg-menu*`、`.wx-edit*`、选中态和多选栏的移动端适配。 |
 | `assets/js/app.js` | 把上述状态与函数加进 `return`，供模板使用 |
 
-布局取巧点：`.wx-row` 本来就是 `display:flex`，`.wx-tools` 直接作为第三个 flex 项。`row` 时它落在气泡右侧、`row-reverse`（`me`）时落在左侧，正好都在气泡**外侧**，不必再包一层容器，原有气泡宽度、箭头、表情/图片样式全部不受影响。编辑态给 `.wx-row.is-editing` 加 `align-items:stretch`，气泡 `flex:1` 占满剩余宽度。
+铅笔相对 `.wx-bubble` 放在左下角，桌面悬停加深，触屏常显。多选时点击整行或复选框可勾选。
 
 ## 6. 刻意没做
 
@@ -97,5 +100,5 @@ git diff --check
 ## 8. 后续可选
 
 - 删除撤销：`showToast` 目前没有 action 槽，做撤销要么扩 toast 组件，要么单独做一个 3 秒可恢复的待删队列。
-- 多选删除 / 按区间删除（批量整理很长的历史时有用）；`clearWechatTimeline` 之外再补一个「删除到此处」也合理。
+- 按区间删除（批量整理很长的历史时有用）。
 - 编辑历史：`editedAt` 只记录最后一次时间，若要「查看原句」需要额外存 `previousContents` 数组，注意别把它带进上下文。

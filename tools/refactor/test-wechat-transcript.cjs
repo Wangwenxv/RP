@@ -5,25 +5,36 @@ const fs = require('node:fs'), path = require('node:path'), vm = require('node:v
 const ROOT = path.resolve(__dirname, '../..');
 function harness() {
   let scope = 'branch-a';
-  const copies = [], toasts = [], stored = new Map();
+  const copies = [], toasts = [], stored = new Map(), confirms = [], writes = [];
   const c = vm.createContext({ window: { getSelection: () => null }, console: { error() {} },
     navigator: { clipboard: { writeText: async text => copies.push(text) } },
     ref: value => ({ value }), reactive: value => value, computed: get => ({ get value() { return get(); } }),
     watch() {}, nextTick: async () => {}, setTimeout, clearTimeout, setInterval, clearInterval,
-    getScopedStoredValue: async (key, branch) => stored.get(`${key}/${branch}`) || [],
+    getMainDb: () => true, getScopedStoredValue: async (key, branch) => stored.get(`${key}/${branch}`),
     document: { activeElement: null }, generateUUID: () => 'fixture-id' });
   for (const file of ['wechat-time.js', 'wechat-protocol.js', 'app/25-wechat.js']) {
     vm.runInContext(fs.readFileSync(path.join(ROOT, 'assets/js', file), 'utf8'), c);
   }
   const s = { currentCharacter: { value: { uuid: 'character-a', name: '杨德兵', wechatPeerName: '杨德兵' } },
     activeStoryBranchId: { value: scope }, chatHistory: { value: [] }, user: { name: '王文叙' },
-    getCurrentStoryBranchScopeId: () => scope, showToast: (text, type) => toasts.push({ text, type }) };
+    getCurrentStoryBranchScopeId: () => scope, showToast: (text, type) => toasts.push({ text, type }),
+    isConversationClearing: { value: false }, conversationRevision: 0,
+    confirmAction: (text, run) => confirms.push({ text, run }) };
+  c.window.RPHubStorage = { async setScopedStoredValues(branch, values) {
+    for (const [key, value] of Object.entries(values)) stored.set(`${key}/${branch}`, JSON.parse(JSON.stringify(value)));
+    writes.push({ branch, values });
+  } };
   c.window.RPHubAppSections.wechat(s);
   const T = c.window.RPHubWeChatTime;
   const message = (id, role, content, time = '2026-11-20 17:43:50', extra = {}) =>
     ({ id, channel: 'wechat', type: 'text', role, content, storyAt: T.parse(time), ...extra });
-  return { c, s, T, copies, toasts, message, stored,
+  return { c, s, T, copies, toasts, message, stored, confirms, writes,
     async loaded() { await s.ensureWechatTimelineLoaded(); },
+    async loadRecap() {
+      vm.runInContext(fs.readFileSync(path.join(ROOT, 'assets/js/app/26-recap.js'), 'utf8'), c);
+      c.window.RPHubAppSections.recap(s);
+      await s.ensureStoryRecapLoaded(true);
+    },
     switchScope(value) { scope = value; } };
 }
 
@@ -136,4 +147,86 @@ test('剪贴板 API 缺失或拒绝时降级复制，双重失败提示错误并
     assert.equal(h.toasts.at(-1).type, mode === 'failed' ? 'error' : 'success');
     assert.equal(h.copies.length, mode === 'failed' ? 0 : 1);
   }
+});
+
+test('多选按原时间线复制，包含无 ID 旧消息和媒体占位，可跨展示窗口全选', async () => {
+  const h = harness(); await h.loaded();
+  const old = h.message(undefined, 'user', '窗口外的旧消息');
+  const other = h.message('2', 'user', '不要复制');
+  const image = h.message('3', 'assistant', 'data:image/png;base64,secret', undefined, { type: 'image', media: { caption: '路灯' } });
+  const system = h.message('4', 'system', '系统提示');
+  h.s.wechatTimeline.value = [old, other, system, image];
+  h.s.wechatDisplayLimit.value = 1;
+  h.s.startWechatSelection(image);
+  h.s.toggleWechatSelection(old);
+  h.s.toggleWechatSelection(system);
+  assert.equal(h.s.wechatSelectedCount.value, 2);
+  h.s.isWechatGenerating.value = true;
+  assert.equal(h.s.canDeleteWechatSelection.value, false);
+  await h.s.copyWechatSelection();
+  assert.equal(h.copies[0], '王文叙 11/20 下午5:43:50\n窗口外的旧消息\n\n杨德兵 11/20 下午5:43:50\n【image：路灯】');
+  h.s.toggleAllWechatSelection();
+  h.s.wechatTimeline.value.push(h.message('new', 'assistant', '选择后才收到'));
+  assert.equal(h.s.wechatSelectedCount.value, 3);
+  await h.s.copyWechatSelection();
+  assert.doesNotMatch(h.copies[1], /选择后才收到|系统提示/);
+  h.s.toggleAllWechatSelection();
+  await h.s.copyWechatSelection();
+  assert.equal(h.copies[2], h.s.buildWechatTranscriptText());
+  h.s.toggleAllWechatSelection();
+  assert.equal(h.s.wechatSelectedCount.value, 0);
+});
+
+test('批量删除先确认，落盘失败保留消息和勾选，重试后从首条被删消息裁剪提要', async () => {
+  const h = harness(); await h.loaded();
+  const before = h.message('1', 'assistant', '更早的原话');
+  const removed = h.message('2', 'user', '会删除');
+  const keep = h.message('3', 'user', '未勾选');
+  const file = h.message('4', 'assistant', '说明', undefined, { type: 'document', document: { id: 'doc-1' } });
+  const mirror = h.message('2', 'user', 'RP 镜像', undefined, { channel: 'rp' });
+  h.s.wechatTimeline.value = [before, removed, mirror, keep, file];
+  const segments = [
+    { fromTurn: 0, fromWechat: 0, coversThroughTurn: 0, coversWechatCount: 1, text: '第一段' },
+    { fromTurn: 0, fromWechat: 1, coversThroughTurn: 0, coversWechatCount: 3, text: '受影响的段落' }
+  ];
+  h.stored.set('story_recap/branch-a', { coversWechatCount: 3, segments });
+  await h.loadRecap();
+  const cleanup = [];
+  h.s.deleteWechatDocumentsForMessages = async (items, scope) => cleanup.push({ items: [...items], scope });
+  h.s.startWechatSelection(file);
+  h.s.toggleWechatSelection(removed);
+  h.s.deleteWechatSelection();
+  assert.match(h.confirms[0].text, /2 条.*阅读笔记/);
+  assert.equal(h.s.wechatTimeline.value.length, 5);
+  const write = h.c.window.RPHubStorage.setScopedStoredValues;
+  h.c.window.RPHubStorage.setScopedStoredValues = async () => { throw new Error('模拟写入失败'); };
+  await h.confirms[0].run();
+  assert.equal(h.s.wechatSelectedCount.value, 2);
+  assert.equal(h.s.wechatTimeline.value.length, 5);
+  assert.equal(h.s.storyRecap.value.coversWechatCount, 3);
+  assert.equal(h.s.isConversationClearing.value, false);
+  assert.equal(cleanup.length, 0);
+  h.c.window.RPHubStorage.setScopedStoredValues = write;
+  h.s.deleteWechatSelection();
+  await h.confirms[1].run();
+  assert.deepEqual(Array.from(h.s.wechatTimeline.value, item => item.content), ['更早的原话', 'RP 镜像', '未勾选']);
+  assert.equal(h.s.isWechatSelecting.value, false);
+  assert.equal(h.s.storyRecap.value.coversWechatCount, 1);
+  assert.equal(h.stored.get('story_recap/branch-a').segments.length, 1);
+  assert.deepEqual(cleanup, [{ items: [file], scope: 'branch-a' }]);
+  assert.equal(h.writes.length, 1);
+});
+
+test('打开删除确认后切换分支，旧勾选和确认不能影响新分支', async () => {
+  const h = harness(); await h.loaded();
+  const old = h.message('same-id', 'user', '旧分支');
+  h.s.wechatTimeline.value = [old];
+  h.s.startWechatSelection(old);
+  h.s.deleteWechatSelection();
+  h.switchScope('branch-b');
+  h.s.replaceWechatTimeline([h.message('same-id', 'user', '新分支')]);
+  await h.confirms[0].run();
+  assert.equal(h.writes.length, 0);
+  assert.equal(h.s.isWechatSelecting.value, false);
+  assert.equal(h.s.wechatTimeline.value[0].content, '新分支');
 });

@@ -60,8 +60,8 @@
 - **请求前 messages 调试 / 压缩后原文核实**：`api-utils/05`（日志）+ `history-retrieval.js/34`（搜索与执行）+ `15/18/25`（续写）；见 [调试与原文检索交接](./history-retrieval-and-debug.md)。
 - **微信子系统**：状态/时间线/生成 `25` + 协议 `wechat-protocol.js` + UI/样式 `index.html` 的 `.wx-root` / `wechat.css`；
   角色开关字段在 `20`-crud 归一化、编辑器开关在 `ui-components.js`；RP 侧衔接注入在 `15`（`appendWechatDigestToMessages`）。
-- **微信单条消息编辑/删除**：`25`（`startWechatEdit` / `saveWechatEdit` / `deleteWechatMessage`）+ `26`（删除后修正提要覆盖计数）
-  + `index.html` 的 `.wx-tools` / `.wx-msg-menu` + `wechat.css`。说明见 [单条消息编辑交接](./wechat-message-editing.md)。
+- **微信消息编辑、复制和删除**：`25`（单条操作和多选）+ `26`（修正提要覆盖计数）+ `29`（删除文件资源）
+  + `index.html` 的 `.wx-msg-menu` / `.wx-selection-bar` + `wechat.css`。[消息编辑交接](./wechat-message-editing.md) · [记录复制交接](./wechat-chat-copy.md)
 - **微信文档阅读**：`29`（上传/工具/隔离读者）+ `wechat-documents.js`（分块/资源库/按字符定位）+ `25`（消息与工具续写）；说明见 [长文档交接](./wechat-documents.md)。
 - **附件检索语法/排序**：`wechat-document-search.js`（`parseQuery`/`scan`，纯函数）+ `29` 的工具层格式化；改语法、上限或打分先看 [grep 检索交接](./wechat-document-search.md)。
 - **微信工具等待状态**：`25`（`wechatActivity`/计时/请求次数/清理）+ `29`（读者批次与成功进度）+ `27`（识图次数）+ `index.html`/`wechat.css`（输入区状态卡）；附件找回与 RP 工具边界见 [状态交接](./wechat-tool-activity.md)。

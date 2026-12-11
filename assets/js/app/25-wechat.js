@@ -532,6 +532,7 @@
         __s.ensureWechatTimelineLoaded = ensureWechatTimelineLoaded;
         __s.replaceWechatTimeline = (timeline, scope = wechatScopeId()) => {
             __s.cancelPendingWechatSave();
+            endWechatSelection();
             wechatTimeline.value = timeline;
             loadedWechatScopeId.value = scope;
             resetRpRecordCursor();
@@ -1351,6 +1352,7 @@
             wechatStatusText.value = '';
             cancelWechatEdit();
             closeWechatMessageMenu();
+            endWechatSelection();
             showWechatPanel.value = true;
             try { await __s.loadWechatMediaTasks?.(); }
             catch (error) { if (error.name === 'AbortError') return; throw error; }
@@ -1374,6 +1376,7 @@
             showStickerStore.value = false;
             cancelWechatEdit();
             closeWechatMessageMenu();
+            endWechatSelection();
             __s.invalidateWechatMedia?.();
             wechatTyping.value = false;
             wechatStatusText.value = '';
@@ -1389,7 +1392,9 @@
 
         const scrollWechatToBottom = () => {
             const el = document.getElementById('wechat-chat-scroll');
-            if (el) requestAnimationFrame(() => { el.scrollTop = el.scrollHeight; });
+            if (el) requestAnimationFrame(() => {
+                if (!activeWechatSelection.value) el.scrollTop = el.scrollHeight;
+            });
         };
         __s.scrollWechatToBottom = scrollWechatToBottom;
 
@@ -1497,18 +1502,18 @@
         };
         __s.closeWechatMessageMenu = closeWechatMessageMenu;
 
-        /** 菜单贴着「···」按钮弹，并按视口夹住，避免贴边溢出或落到屏幕外。 */
+        /** 菜单贴着气泡下方的铅笔按钮弹，并按视口夹住。 */
         const openWechatMessageMenu = (item, event) => {
-            if (!item?.id) return;
+            if (!item?.id || activeWechatSelection.value || __s.isConversationClearing?.value) return;
             if (wechatMenu.open && wechatMenu.id === item.id) { closeWechatMessageMenu(); return; }
             const rect = event?.currentTarget?.getBoundingClientRect?.();
             const menuWidth = 132;
-            const menuHeight = (canEditWechatMessage(item) ? 3 : 1) * 38 + 12;
+            const menuHeight = (canEditWechatMessage(item) ? 4 : 2) * 40 + 12;
             const vw = window.innerWidth || 360;
             const vh = window.innerHeight || 640;
-            let left = rect ? (item.role === 'user' ? rect.left - menuWidth - 6 : rect.right + 6) : 8;
-            left = Math.max(8, Math.min(left, vw - menuWidth - 8));
-            let top = rect ? rect.top - 6 : 8;
+            const left = Math.max(8, Math.min(rect?.left ?? 8, vw - menuWidth - 8));
+            let top = rect ? rect.bottom + 4 : 8;
+            if (rect && top + menuHeight > vh - 8) top = rect.top - menuHeight - 4;
             top = Math.max(8, Math.min(top, vh - menuHeight - 8));
             wechatMenu.left = Math.round(left);
             wechatMenu.top = Math.round(top);
@@ -1533,6 +1538,7 @@
         __s.cancelWechatEdit = cancelWechatEdit;
 
         const startWechatEdit = async (messageId) => {
+            if (activeWechatSelection.value || __s.isConversationClearing?.value) return;
             if (isWechatGenerating.value) {
                 __s.showToast('对方正在回复，等这条发完再改', 'info');
                 return;
@@ -1555,7 +1561,7 @@
             .filter(entry => entry.channel === 'wechat' && entry.role !== 'system').findIndex(entry => entry.id === id);
 
         const saveWechatEdit = async (messageId) => {
-            if (isWechatGenerating.value) return;
+            if (isWechatGenerating.value || __s.isConversationClearing?.value) return;
             const id = String(messageId || wechatEditingId.value || '');
             if (!id) return;
             const item = findWechatMessage(id);
@@ -1592,9 +1598,67 @@
         };
         __s.saveWechatEdit = saveWechatEdit;
 
-        // 聊天记录复制读取完整分支时间线，不受屏幕上最近 80 条的展示窗口限制。
+        // 多选引用当前时间线的原记录，旧消息缺 ID 时也可以参与。
+        const isTranscriptMessage = item => item.channel === 'wechat' && (item.role === 'user' || item.role === 'assistant');
+        const wechatTranscriptMessages = computed(() => wechatTimeline.value.filter(isTranscriptMessage));
+        const wechatSelection = ref(null);
         const isWechatCopying = ref(false);
         __s.isWechatCopying = isWechatCopying;
+        const activeWechatSelection = computed(() => {
+            const selection = wechatSelection.value;
+            return selection && selection.scope === wechatScopeId() && selection.scope === loadedWechatScopeId.value ? selection : null;
+        });
+        const selectedWechatMessages = computed(() => {
+            const rows = activeWechatSelection.value?.rows;
+            return rows?.size ? wechatTranscriptMessages.value.filter(item => rows.has(item)) : [];
+        });
+        const isWechatSelectionBusy = computed(() => isWechatCopying.value || !!__s.isConversationClearing?.value);
+        const wechatSelectionAll = computed(() => selectedWechatMessages.value.length > 0
+            && selectedWechatMessages.value.length === wechatTranscriptMessages.value.length);
+        __s.hasWechatTranscriptMessages = computed(() => wechatTranscriptMessages.value.length > 0);
+        __s.isWechatSelecting = computed(() => !!activeWechatSelection.value);
+        __s.isWechatSelectionBusy = isWechatSelectionBusy;
+        __s.wechatSelectedCount = computed(() => selectedWechatMessages.value.length);
+        __s.wechatSelectionAll = wechatSelectionAll;
+        __s.isWechatMessageSelected = item => activeWechatSelection.value?.rows.has(item) ?? false;
+
+        const endWechatSelection = () => { wechatSelection.value = null; };
+        __s.endWechatSelection = () => {
+            if (!activeWechatSelection.value || isWechatSelectionBusy.value) return;
+            endWechatSelection();
+            nextTick(() => document.querySelector('.wx-select-records')?.focus({ preventScroll: true }));
+        };
+        __s.startWechatSelection = (item = null) => {
+            if (isWechatSelectionBusy.value || activeWechatSelection.value) return;
+            const scope = wechatScopeId();
+            if (!scope || loadedWechatScopeId.value !== scope) {
+                __s.showToast('聊天记录正在加载，请稍后重试', 'info');
+                return;
+            }
+            if (!wechatTranscriptMessages.value.length) return;
+            if (wechatEditingId.value) {
+                __s.showToast('请先保存或取消正在编辑的消息', 'info');
+                return;
+            }
+            closeWechatMessageMenu();
+            wechatSelection.value = { scope, rows: new Set(wechatTranscriptMessages.value.includes(item) ? [item] : []) };
+            nextTick(() => {
+                const focus = document.querySelector('.wx-message-check input:checked') || document.querySelector('.wx-selection-bar button');
+                focus?.focus({ preventScroll: true });
+            });
+        };
+        __s.toggleWechatSelection = item => {
+            const rows = activeWechatSelection.value?.rows;
+            if (!rows || isWechatSelectionBusy.value || !wechatTranscriptMessages.value.includes(item)) return;
+            if (rows.has(item)) rows.delete(item);
+            else rows.add(item);
+        };
+        __s.toggleAllWechatSelection = () => {
+            const selection = activeWechatSelection.value;
+            if (!selection || isWechatSelectionBusy.value) return;
+            selection.rows = new Set(wechatSelectionAll.value ? [] : wechatTranscriptMessages.value);
+        };
+
         const wechatCopyBody = item => {
             if (item.type === 'image') {
                 const caption = String(item.media?.caption || '').trim();
@@ -1617,8 +1681,7 @@
             const pad = value => String(value).padStart(2, '0');
             return `${date.getUTCMonth() + 1}/${date.getUTCDate()} ${hour < 12 ? '上午' : '下午'}${hour % 12 || 12}:${pad(date.getUTCMinutes())}:${pad(date.getUTCSeconds())}`;
         };
-        const buildWechatTranscriptText = () => wechatTimeline.value
-            .filter(item => item.channel === 'wechat' && ['user', 'assistant'].includes(item.role))
+        const buildWechatTranscriptText = (records = wechatTranscriptMessages.value) => records
             .map(item => {
                 const name = item.role === 'user' ? String(__s.user?.name || '').trim() || '我' : wechatPeerName.value;
                 const time = wechatCopyTime(item);
@@ -1658,25 +1721,30 @@
                 if (inputSelection) active.setSelectionRange(...inputSelection);
             }
         };
-        const copyWechatTranscript = async () => {
-            if (isWechatCopying.value) return;
+        const copyWechatRecords = async (selectedOnly = false) => {
+            if (isWechatSelectionBusy.value) return;
             if (loadedWechatScopeId.value !== wechatScopeId()) {
                 __s.showToast('聊天记录正在加载，请稍后重试', 'info');
                 return;
             }
-            const text = buildWechatTranscriptText();
-            if (!text) { __s.showToast('暂无可复制的聊天记录', 'info'); return; }
+            const records = selectedOnly ? selectedWechatMessages.value : wechatTranscriptMessages.value;
+            if (!records.length) {
+                __s.showToast(selectedOnly ? '请先勾选要复制的消息' : '暂无可复制的聊天记录', 'info');
+                return;
+            }
+            const text = buildWechatTranscriptText(records);
             closeWechatMessageMenu();
             isWechatCopying.value = true;
             try {
                 await writeWechatClipboard(text);
-                __s.showToast('聊天记录已复制', 'success');
+                __s.showToast(selectedOnly ? `已复制 ${records.length} 条消息` : '聊天记录已复制', 'success');
             } catch (error) {
                 console.error('复制微信聊天记录失败:', error);
                 __s.showToast('复制失败，请重试', 'error');
             } finally { isWechatCopying.value = false; }
         };
-        __s.copyWechatTranscript = copyWechatTranscript;
+        __s.copyWechatTranscript = () => copyWechatRecords();
+        __s.copyWechatSelection = () => copyWechatRecords(true);
 
         const copyWechatMessageText = async (item) => {
             const text = String(item?.content || '');
@@ -1693,6 +1761,7 @@
         __s.copyWechatMessageText = copyWechatMessageText;
 
         const deleteWechatMessage = (target) => {
+            if (__s.isConversationClearing?.value) return;
             const id = String((typeof target === 'string' ? target : target?.id) || '');
             const item = findWechatMessage(id);
             if (!item) return;
@@ -1728,6 +1797,65 @@
             });
         };
         __s.deleteWechatMessage = deleteWechatMessage;
+
+        const wechatSelectionDeleteBusy = computed(() => isWechatSelectionBusy.value || isWechatGenerating.value
+            || __s.isConversationBusy?.value || __s.isRecapGenerating?.value || __s.recapMutationPending?.value
+            || __s.isWechatMediaPreparing?.value || __s.isWechatDocumentPreparing?.value || __s.fullBackupBusy?.value
+            || __s.storyBranchSwitching?.value || (__s.switchingCharacterIndex?.value ?? -1) >= 0);
+        __s.canDeleteWechatSelection = computed(() => selectedWechatMessages.value.length > 0 && !wechatSelectionDeleteBusy.value);
+        __s.deleteWechatSelection = () => {
+            if (!__s.canDeleteWechatSelection.value) return;
+            const selection = activeWechatSelection.value;
+            const records = new Set(selectedWechatMessages.value);
+            const revision = __s.conversationRevision;
+            const containsFiles = [...records].some(item => item.type === 'document' && item.document?.id);
+            const prompt = `确定删除选中的 ${records.size} 条微信消息吗？${containsFiles ? '没有其他消息引用的文件原文和阅读笔记也会移除。' : ''}`;
+            __s.confirmAction(prompt, async () => {
+                const current = selectedWechatMessages.value;
+                if (activeWechatSelection.value !== selection || revision !== __s.conversationRevision
+                    || current.length !== records.size || !current.every(item => records.has(item))) {
+                    __s.showToast('所选消息已变化，请重新确认', 'info');
+                    return;
+                }
+                if (wechatSelectionDeleteBusy.value) {
+                    __s.showToast('请等当前操作完成后再删除', 'info');
+                    return;
+                }
+                const scope = selection.scope;
+                const firstRemoved = wechatTimeline.value.filter(item => item.channel === 'wechat' && item.role !== 'system')
+                    .findIndex(item => records.has(item));
+                const remaining = wechatTimeline.value.filter(item => !records.has(item));
+                const pendingSave = wechatSaveTimer !== null;
+                __s.isConversationClearing.value = true;
+                __s.conversationRevision++;
+                __s.cancelPendingWechatSave();
+                let committed = false;
+                try {
+                    const savedRecap = await getScopedStoredValue('story_recap', scope);
+                    if (scope !== wechatScopeId() || scope !== loadedWechatScopeId.value) throw new Error('分支已切换');
+                    const remainingRecap = __s.trimStoryRecap(savedRecap, Infinity, firstRemoved);
+                    const updates = { [WECHAT_TIMELINE_KEY]: remaining };
+                    if (remainingRecap !== savedRecap) updates.story_recap = remainingRecap;
+                    await window.RPHubStorage.setScopedStoredValues(scope, updates);
+                    committed = true;
+                    if (scope === wechatScopeId() && scope === loadedWechatScopeId.value) {
+                        __s.replaceWechatTimeline(remaining, scope);
+                        if (remainingRecap !== savedRecap) __s.replaceStoryRecap(remainingRecap, scope);
+                        __s.loadVisibleWechatImages?.();
+                    }
+                    const keptFiles = new Set(remaining.map(item => item.document?.id).filter(Boolean));
+                    const removedFiles = [...records].filter(item => item.type === 'document' && item.document?.id && !keptFiles.has(item.document.id));
+                    if (removedFiles.length) await __s.deleteWechatDocumentsForMessages?.(removedFiles, scope);
+                    __s.showToast(`已删除 ${records.size} 条消息`, 'success');
+                } catch (error) {
+                    console.error('删除所选微信消息失败:', error);
+                    __s.showToast(committed ? `已删除 ${records.size} 条消息，部分附件清理未完成` : '删除失败，所选消息已保留，请重试', committed ? 'warning' : 'error');
+                } finally {
+                    __s.isConversationClearing.value = false;
+                    if (!committed && pendingSave && scope === wechatScopeId()) scheduleWechatSave();
+                }
+            });
+        };
 
         const clearWechatTimeline = () => {
             return __s.openConversationClear('wechat');
@@ -2618,6 +2746,7 @@
                 items.push({
                     kind: 'message',
                     id: item.id,
+                    source: item,
                     role: item.role,
                     type: item.type,
                     content: item.content,
@@ -2639,12 +2768,14 @@
         // 内存里的时间线属于切走前的 scope，必须一并作废：面板关着时 appendWechatDigestToMessages
         // 仍会读它，不作废就会把上一个角色（或上一条分支）的微信记录带进当前 RP 上下文。
         const invalidateWechatTimelineScope = () => {
+            endWechatSelection();
             resetWechatSendTime();
             stopWechatGeneration();
             __s.invalidateWechatMedia?.();
             loadedWechatScopeId.value = null;
             if (!showWechatPanel.value) wechatTimeline.value = [];
         };
+        watch(() => showWechatPanel.value, open => { if (!open) endWechatSelection(); });
         watch(() => __s.currentCharacter.value?.uuid, () => {
             // 换了角色，之前的「不再提示」不再适用（不同角色可能想开也可能不想开）。
             wechatActiveToolNoticeDismissed.value = false;

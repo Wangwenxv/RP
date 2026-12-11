@@ -13,6 +13,7 @@
     --wx-text: #243c32;
     --wx-muted: #75857e;
     --wx-accent: #15825b;
+    --wx-danger: #e5484d;
     --wx-chat-max: 960px;
     --wx-utility-font: "Bahnschrift", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
 
@@ -196,8 +197,8 @@
 }
 
 .wx-bar { gap: 12px; }
-.wx-copy-records { display: inline-flex; justify-content: center; gap: 6px; width: auto; padding: 0 10px; font: inherit; font-size: 13px; white-space: nowrap; }
-.wx-copy-records:disabled { opacity: .4; }
+.wx-select-records { display: inline-flex; justify-content: center; gap: 6px; width: auto; padding: 0 10px; font: inherit; font-size: 13px; white-space: nowrap; }
+.wx-select-records:disabled { opacity: .4; }
 
 /* ---------- 聊天区 ---------- */
 .wx-chat {
@@ -366,42 +367,46 @@
     background: #fff;
 }
 
-/* ---------- 单条消息操作（编辑 / 复制 / 删除）---------- */
-/* 「···」是 .wx-row 的第三个 flex 项：row 时在气泡右侧、row-reverse（me）时在气泡左侧，
-   正好落在气泡外侧，不用额外包一层容器，原有气泡宽度与箭头都保持不变。 */
-.wx-tools {
-    flex: 0 0 auto;
-    align-self: flex-start;
-    padding-top: 2px;
-}
+/* ---------- 消息操作与多选 ---------- */
+.wx-row.has-message-action { padding-bottom: 12px; }
 
 .wx-tool-btn {
-    width: 26px;
-    height: 26px;
-    padding: 0 0 4px;
+    position: absolute;
+    left: 0;
+    bottom: -24px;
+    display: inline-grid;
+    place-items: center;
+    width: 30px;
+    height: 28px;
+    padding: 0;
     border: 0;
-    border-radius: 50%;
+    border-radius: 8px;
     background: transparent;
-    color: #8d9199;
-    font-size: 16px;
-    font-weight: 700;
-    line-height: 1;
-    letter-spacing: 1px;
+    color: var(--wx-muted);
     cursor: pointer;
-    opacity: .42;
+    opacity: .48;
     transition: opacity .15s, background .15s;
 }
 
+.wx-tool-btn .wx-icon { width: 14px; height: 14px; }
+.wx-row:hover .wx-tool-btn { opacity: .78; }
 .wx-tool-btn:hover,
-.wx-tool-btn.on {
+.wx-tool-btn:focus-visible,
+.wx-row .wx-tool-btn.on {
     opacity: 1;
-    background: rgba(0, 0, 0, .06);
+    background: color-mix(in srgb, var(--wx-text) 7%, transparent);
 }
 
-/* 触屏没有 hover：常显到可点，但不抢气泡的视觉重心 */
 @media (hover: none) {
-    .wx-tool-btn { opacity: .8; }
+    .wx-tool-btn { opacity: .72; }
 }
+
+.wx-row.is-selecting { cursor: pointer; }
+.wx-row.is-selecting .wx-avatar-pick, .wx-row.is-selecting .wx-bubble { pointer-events: none; }
+.wx-row.is-selected .wx-bubble { outline: 2px solid var(--wx-accent); outline-offset: 2px; }
+.wx-message-check { display: grid; place-items: center; flex: 0 0 32px; min-height: 36px; cursor: pointer; }
+.wx-message-check input { width: 17px; height: 17px; margin: 0; accent-color: var(--wx-accent); cursor: inherit; }
+.wx-message-check input:focus-visible { outline: 2px solid var(--wx-accent); outline-offset: 3px; }
 
 .wx-msg-menu-mask {
     position: fixed;
@@ -437,7 +442,7 @@
 
 .wx-msg-menu button:hover { background: rgba(0, 0, 0, .05); }
 
-.wx-msg-menu button.wx-msg-menu-danger { color: #e5484d; }
+.wx-msg-menu button.wx-msg-menu-danger { color: var(--wx-danger); }
 
 .wx-msg-menu button.wx-msg-menu-danger:hover { background: rgba(229, 72, 77, .08); }
 
@@ -577,6 +582,25 @@
     border-bottom: 1px solid var(--wx-line);
     border-radius: 0 0 18px 18px;
 }
+
+.wx-selection-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.wx-selection-count { flex: 1 0 auto; color: var(--wx-muted); font-size: 13px; white-space: nowrap; }
+.wx-selection-bar button {
+    min-height: 40px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--wx-text);
+    font: inherit;
+    font-size: 13px;
+    white-space: nowrap;
+    cursor: pointer;
+}
+.wx-selection-bar button:hover:not(:disabled) { background: var(--wx-bg); }
+.wx-selection-bar button:disabled { opacity: .42; }
+.wx-selection-bar .wx-selection-copy { background: var(--wx-bubble-me); color: var(--wx-accent); }
+.wx-selection-bar .wx-selection-delete { color: var(--wx-danger); }
 
 .wx-composer-row {
     display: grid;
@@ -1259,8 +1283,8 @@
     .wx-peer-status { font-size: 10px; }
     .wx-bar-right { gap: 2px; }
     .wx-bar-right .wx-icon-btn { width: 34px; height: 40px; }
-    .wx-copy-records { padding: 0; }
-    .wx-copy-records > span { display: none; }
+    .wx-select-records { padding: 0; }
+    .wx-select-records > span { display: none; }
     .wx-chat { padding: 20px 16px 24px; gap: 14px; }
     .wx-row { gap: 9px; }
     .wx-avatar { width: 34px; height: 34px; border-radius: 9px; font-size: 14px; }
@@ -1269,8 +1293,6 @@
     .wx-document-card { width: 256px; gap: 10px; }
     .wx-document-card strong { font-size: 13px; }
     .wx-document-icon { width: 40px; height: 53px; }
-    .wx-tools { padding-top: 4px; }
-    .wx-tool-btn { width: 24px; height: 28px; }
     .wx-empty { padding-bottom: 44px; }
     .wx-empty-avatar { width: 64px; height: 64px; border-radius: 20px; margin-bottom: 20px; font-size: 27px; }
     .wx-empty h2 { font-size: 18px; }

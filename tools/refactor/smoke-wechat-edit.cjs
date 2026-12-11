@@ -165,7 +165,7 @@ const check = (name, ok, extra = '') => { results.push({ name, ok, extra }); con
     };
   });
   check('菜单打开且指向被点的消息', menu.open && menu.targetId === 'wx-u1', menu.targetId);
-  check('文字消息菜单含 编辑/复制/删除', JSON.stringify(menu.labels) === JSON.stringify(['编辑', '复制', '删除']), JSON.stringify(menu.labels));
+  check('文字消息菜单含编辑、复制、多选、删除', JSON.stringify(menu.labels) === JSON.stringify(['编辑', '复制', '多选', '删除']), JSON.stringify(menu.labels));
   check('菜单在视口内（不被裁切）', menu.inViewport);
   check('存在透明点击遮罩', menu.hasMask);
 

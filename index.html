@@ -3206,7 +3206,7 @@
         <div v-if="showWechatPanel && currentCharacter" class="wx-root"
             :class="{ 'geo-map-chat-offset': showChatMap && chatMapPinned, 'is-file-dragging': wechatAttachmentDragging }"
             @dragenter="handleWechatDragEnter" @dragover="handleWechatDragOver"
-            @dragleave="handleWechatDragLeave" @drop="handleWechatDrop" @keydown.esc="resetWechatAttachmentDrag">
+            @dragleave="handleWechatDragLeave" @drop="handleWechatDrop" @keydown.esc="resetWechatAttachmentDrag(); endWechatSelection()">
             <svg class="wx-symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
                 <symbol id="wx-i-back" viewBox="0 0 24 24"><path d="m14 5-7 7 7 7"/></symbol>
                 <symbol id="wx-i-album" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="8" cy="8" r="1.5"/><path d="m3 17 6-6 4 4 3-3 5 5"/></symbol>
@@ -3215,7 +3215,8 @@
                 <symbol id="wx-i-clip" viewBox="0 0 24 24"><path d="m8 13 7-7a3 3 0 0 1 4 4L9 20a5 5 0 0 1-7-7L13 2M6 15l7-7"/></symbol>
                 <symbol id="wx-i-smile" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 14a4 4 0 0 0 8 0M8.5 8.5h.01m7 0h.01"/></symbol>
                 <symbol id="wx-i-file" viewBox="0 0 24 24"><path d="M13 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V10Zm0 0v7h7M8 14h8m-8 3h5"/></symbol>
-                <symbol id="wx-i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></symbol>
+                <symbol id="wx-i-select" viewBox="0 0 24 24"><rect x="7" y="7" width="13" height="13" rx="2"/><path d="M4 14V6a2 2 0 0 1 2-2h8m-4 10 2 2 5-5"/></symbol>
+                <symbol id="wx-i-edit" viewBox="0 0 24 24"><path d="m15.232 5.232 3.536 3.536m-2.036-5.036a2.5 2.5 0 0 1 3.536 3.536L6.5 21.036H3v-3.572Z"/></symbol>
                 <symbol id="wx-i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
                 <symbol id="wx-i-upload" viewBox="0 0 24 24"><path d="M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5"/></symbol>
                 <symbol id="wx-i-next" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
@@ -3229,9 +3230,9 @@
                         <span class="wx-peer-status">{{ wechatStatusText || '微信聊天' }}</span>
                     </div>
                 </div>
-                <div class="wx-bar-right">
-                    <button class="wx-icon-btn wx-copy-records" @click="copyWechatTranscript" title="复制当前分支的全部微信聊天记录" aria-label="复制聊天记录"
-                        :disabled="isWechatCopying || !wechatTimeline.some(m => m.channel === 'wechat' && (m.role === 'user' || m.role === 'assistant'))"><svg class="wx-icon" aria-hidden="true"><use href="#wx-i-copy"/></svg><span>复制记录</span></button>
+                <div v-if="!isWechatSelecting" class="wx-bar-right">
+                    <button type="button" class="wx-icon-btn wx-select-records" @click="startWechatSelection()" title="多选消息以复制或删除" aria-label="多选微信消息"
+                        :disabled="isWechatSelectionBusy || !hasWechatTranscriptMessages"><svg class="wx-icon" aria-hidden="true"><use href="#wx-i-select"/></svg><span>多选</span></button>
                     <button class="wx-icon-btn" @click="showChatMap ? showChatMap = false : openChatMap()" title="地理地图" aria-label="微信地理地图"><svg class="wx-icon" viewBox="0 0 24 24"><path d="m9 18-6 3V6l6-3 6 3 6-3v15l-6 3-6-3ZM9 3v15M15 6v15"/></svg></button>
                     <button class="wx-icon-btn" @click="openWechatMediaGallery" title="相册" aria-label="相册"><svg class="wx-icon"><use href="#wx-i-album"/></svg></button>
                     <button class="wx-icon-btn" @click="openWechatSettings" title="设置" aria-label="微信设置"><svg class="wx-icon"><use href="#wx-i-settings"/></svg></button>
@@ -3253,8 +3254,11 @@
                 <template v-for="item in wechatDisplayItems" :key="item.id">
                     <div v-if="item.kind === 'day'" class="wx-day">{{ item.label }}</div>
                     <div v-else-if="item.kind === 'system'" class="wx-sys">{{ item.content }}</div>
-                    <div v-else class="wx-row" :class="{ me: item.role === 'user', 'is-editing': wechatEditingId === item.id }" :title="item.timeLabel">
-                        <label class="wx-avatar-pick"
+                    <div v-else class="wx-row" :class="{ me: item.role === 'user', 'is-editing': wechatEditingId === item.id,
+                        'is-selecting': isWechatSelecting, 'is-selected': isWechatSelecting && isWechatMessageSelected(item.source),
+                        'has-message-action': !isWechatSelecting && wechatEditingId !== item.id && item.id }" :title="item.timeLabel"
+                        @click="isWechatSelecting && toggleWechatSelection(item.source)">
+                        <label class="wx-avatar-pick" :inert="isWechatSelecting"
                             :title="(item.role === 'user' ? '点击更换我的头像' : '点击更换对方头像')">
                             <img v-if="(item.role === 'user' ? wechatUserAvatar : wechatAvatar)" class="wx-avatar"
                                 :src="item.role === 'user' ? wechatUserAvatar : wechatAvatar">
@@ -3263,7 +3267,7 @@
                             <input type="file" accept="image/*" class="wx-file-hidden"
                                 @change="handleWechatAvatarSelection(item.role === 'user' ? 'user' : 'peer', $event)">
                         </label>
-                        <div class="wx-bubble"
+                        <div class="wx-bubble" :inert="isWechatSelecting"
                             :class="{ sticker: item.type === 'sticker' && wechatEditingId !== item.id, image: item.type === 'image' && wechatEditingId !== item.id, voice: item.type === 'voice', document: item.type === 'document' }">
                             <div v-if="wechatEditingId === item.id" class="wx-edit">
                                 <textarea class="wx-edit-input" v-model="wechatEditDraft" rows="2"
@@ -3314,12 +3318,17 @@
                                 <span v-else-if="item.type === 'sticker'" class="wx-sticker-inner">{{ item.content }}</span>
                                 <template v-else>{{ item.content }}</template>
                             </template>
+                            <button v-if="!isWechatSelecting && wechatEditingId !== item.id && item.id" type="button" class="wx-tool-btn"
+                                :class="{ on: wechatMenu.open && wechatMenu.id === item.id }" title="消息操作" aria-label="消息操作" aria-haspopup="menu"
+                                :aria-expanded="wechatMenu.open && wechatMenu.id === item.id" @click.stop="openWechatMessageMenu(item, $event)">
+                                <svg class="wx-icon" aria-hidden="true"><use href="#wx-i-edit"/></svg>
+                            </button>
                         </div>
-                        <div v-if="wechatEditingId !== item.id" class="wx-tools">
-                            <button class="wx-tool-btn" :class="{ on: wechatMenu.open && wechatMenu.id === item.id }"
-                                title="消息操作"
-                                @click.stop="openWechatMessageMenu(item, $event)">···</button>
-                        </div>
+                        <label v-if="isWechatSelecting && (item.role === 'user' || item.role === 'assistant')" class="wx-message-check" @click.stop>
+                            <input type="checkbox" :checked="isWechatMessageSelected(item.source)" :disabled="isWechatSelectionBusy"
+                                :aria-label="`选择${item.role === 'user' ? '我' : wechatPeerName}的消息 ${item.timeLabel}`.trim()"
+                                @change="toggleWechatSelection(item.source)">
+                        </label>
                     </div>
                 </template>
                 <div v-for="task in wechatMediaTasks.filter(t => t.status !== 'done')" :key="task.id" class="wx-media-task">
@@ -3347,11 +3356,20 @@
                     @click="startWechatEdit(wechatMenu.id)">编辑</button>
                 <button v-if="wechatMenuTarget.type === 'text'" type="button"
                     @click="copyWechatMessageText(wechatMenuTarget)">复制</button>
+                <button type="button" @click="startWechatSelection(wechatMenuTarget)">多选</button>
                 <button type="button" class="wx-msg-menu-danger"
                     @click="deleteWechatMessage(wechatMenu.id)">删除</button>
             </div>
 
-            <footer class="wx-composer">
+            <footer v-if="isWechatSelecting" class="wx-composer wx-selection-bar" aria-label="微信多选操作">
+                <span class="wx-selection-count" role="status">已选 {{ wechatSelectedCount }} 条</span>
+                <button type="button" :disabled="isWechatSelectionBusy" :title="wechatSelectionAll ? '取消当前勾选' : '选择当前分支的全部微信消息'"
+                    @click="toggleAllWechatSelection">{{ wechatSelectionAll ? '取消全选' : '全选' }}</button>
+                <button type="button" class="wx-selection-copy" :disabled="isWechatSelectionBusy || !wechatSelectedCount" aria-label="复制所选消息" @click="copyWechatSelection">复制</button>
+                <button type="button" class="wx-selection-delete" :disabled="!canDeleteWechatSelection" aria-label="删除所选消息" @click="deleteWechatSelection">删除</button>
+                <button type="button" :disabled="isWechatSelectionBusy" @click="endWechatSelection">取消</button>
+            </footer>
+            <footer v-show="!isWechatSelecting" class="wx-composer">
                 <div class="wx-time-row">
                     <span class="wx-time-current">剧情时间 <time>{{ wechatClockLabel }}</time></span>
                     <button class="wx-time-button" :class="{ on: wechatSendAt }" @click="openWechatTimePicker" :disabled="isWechatGenerating" aria-label="选择发送时间">{{ wechatSendTimeLabel }} <span aria-hidden="true">⌄</span></button>
