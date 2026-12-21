@@ -27,7 +27,6 @@ const {
     RetryConfirmModal,
     SettingsHelp,
     SettingsPageHeader,
-    MemoryBackfillModal,
     StoryBranchModal,
     TokenUsageView,
     UiTemplatesView,
@@ -48,19 +47,6 @@ const {
     stringifyErrorDetail
 } = window.RPHubUtils;
 const {
-    buildSummaryEmbeddingText,
-    cosineSimilarity,
-    getClassicMemoryKey,
-    getSummaryEmbedding,
-    getSummarySources,
-    markRuntimeRaw,
-    normalizeEmbedding,
-    prepareClassicMemoriesForRuntime,
-    quantizeEmbeddingForStorage,
-    trimMemoryText
-} = window.RPHubMemoryUtils;
-const {
-    appendEnhancedMemoryRecall,
     buildContextViewerState,
     buildConversationTurnSnapshot: createConversationTurnSnapshot,
     escapeXmlAttribute,
@@ -226,7 +212,6 @@ const app = createApp({
         RollingText,
         SettingsHelp,
         SettingsPageHeader,
-        MemoryBackfillModal,
         StoryBranchModal,
         TokenUsageView,
         UiTemplatesView,
@@ -256,10 +241,8 @@ const app = createApp({
         __sections.methodsMsgOps(__s);
         __sections.toolsRuntime(__s);
         __sections.generate(__s);
-        __sections.memoryExtraction(__s);
         __sections.retrievalWeb(__s);
         __sections.toolsUi(__s);
-        __sections.memoryBatch(__s);
         __sections.characterCrud(__s);
         __sections.characterLife(__s);
         __sections.characterIo(__s);
@@ -349,7 +332,7 @@ const app = createApp({
             activeTools: __s.activeTools, activeToolAggressivenessOptions: ACTIVE_TOOL_AGGRESSIVENESS_OPTIONS, editingActiveTool: __s.editingActiveTool, normalizeActiveTools: __s.normalizeActiveTools, isWebActiveTool: __s.isWebActiveTool, isWechatActiveTool: __s.isWechatActiveTool, getActiveToolDisplayDescription: __s.getActiveToolDisplayDescription, getActiveToolResultCountMin: __s.getActiveToolResultCountMin, getActiveToolResultCountMax: __s.getActiveToolResultCountMax,
             getToolCallModeText: __s.getToolCallModeText, hasThinkingOrTools: __s.hasThinkingOrTools, isMessageThinkingOrRunning: __s.isMessageThinkingOrRunning, isThinkingSummaryOpen: __s.isThinkingSummaryOpen, toggleThinkingSummary: __s.toggleThinkingSummary, markThinkingSummaryDetailOpened: __s.markThinkingSummaryDetailOpened, getTimelineSteps: __s.getTimelineSteps,
             isStyleFilterDetailsOpen: __s.isStyleFilterDetailsOpen, toggleStyleFilterDetails: __s.toggleStyleFilterDetails, getStyleFilterHitSegments: __s.getStyleFilterHitSegments,
-            chatRoundStats: __s.chatRoundStats, conversationBodyLength: __s.conversationBodyLength, summaryCompressedBodyLength: __s.summaryCompressedBodyLength, summaryCompressionRate: __s.summaryCompressionRate,
+            chatRoundStats: __s.chatRoundStats, conversationBodyLength: __s.conversationBodyLength,
             editingCharacter: __s.editingCharacter, editingPreset: __s.editingPreset, editingUiTemplate: __s.editingUiTemplate, toasts: __s.toasts, chatContainer: __s.chatContainer, isChatFullscreen: __s.isChatFullscreen, isMobileKeyboardOpen: __s.isMobileKeyboardOpen, inputBox: __s.inputBox, messageElements: __s.messageElements,
             isGeneratorLoading: __s.isGeneratorLoading, generatorUrl: __s.generatorUrl, onGeneratorLoad: __s.onGeneratorLoad, // Generator exports
             isSquareLoading: __s.isSquareLoading, squareUrl: __s.squareUrl, onSquareLoad: __s.onSquareLoad, // Square exports
@@ -359,13 +342,7 @@ const app = createApp({
             apiStatus: __s.apiStatus, apiLatency: __s.apiLatency, imageGenStatus: __s.imageGenStatus, imageGenLatency: __s.imageGenLatency, checkAllStatuses: __s.checkAllStatuses, // Status Exports
             toggleAutoImageGen: __s.toggleAutoImageGen, setWorldInfoEnabled: __s.setWorldInfoEnabled, handleGeneratedImageReroll: __s.handleGeneratedImageReroll,
             quotaValue: __s.quotaValue, quotaLoading: __s.quotaLoading, quotaError: __s.quotaError,
-            // Memory System Exports
-            classicMemoryPage: __s.classicMemoryPage, classicMemoryPageCount: __s.classicMemoryPageCount, classicMemories: __s.classicMemories, memorySettings: __s.memorySettings, retryingClassicMemoryId: __s.retryingClassicMemoryId, retryClassicMemory: __s.retryClassicMemory,
-            memoryRecallState: __s.memoryRecallState, resetMemoryRecallFailure: __s.resetMemoryRecallFailure,
-            isActiveBatchExtracting: __s.isClassicBatchExtracting,
-            showMemoryBackfillModal: __s.showMemoryBackfillModal, memoryBackfillProgress: __s.memoryBackfillProgress,
-            startBatchMemoryExtraction: __s.startBatchMemoryExtraction, abortBatchExtraction: __s.abortClassicBatchExtraction,
-            activeKeepFloors: __s.activeKeepFloors, keepFloorsSlider: __s.keepFloorsSlider, keepFloorsSliderMin: __s.keepFloorsSliderMin, keepFloorsSliderMax: __s.keepFloorsSliderMax,
+            // Story Recap Exports
             storyRecap: __s.storyRecap, isRecapGenerating: __s.isRecapGenerating, recapStatusText: __s.recapStatusText,
             recapPreviewDialog: __s.recapPreviewDialog, recapPreviewOpen: __s.recapPreviewOpen, recapPreviewText: __s.recapPreviewText,
             recapPreviewError: __s.recapPreviewError, recapPreviewParts: __s.recapPreviewParts,
@@ -385,16 +362,6 @@ const app = createApp({
                 get: () => Math.max(4, Math.min(10, Number(__s.settings.uiTemplateAnalysisDepth) || 4)),
                 set: (val) => { __s.settings.uiTemplateAnalysisDepth = Math.max(4, Math.min(10, Number(val) || 4)); }
             }),
-            displayedClassicMemories: __s.displayedClassicMemories,
-            memoryStats: __s.memoryStats,
-            clearAllMemories: () => {
-                __s.confirmAction('确定要清空所有总结记忆及其向量吗？两个模式共享这些记忆，此操作无法撤销。', async () => {
-                    __s.abortClassicBatchExtraction();
-                    __s.classicMemories.value = [];
-                    await __s.saveClassicMemoriesNow();
-                    __s.showToast('记忆已清空', 'success');
-                });
-            },
             toggleNavigation: __s.toggleNavigation, closeNavigation: __s.closeNavigation,
             fetchModels: __s.fetchModels, selectModel: __s.selectModel, selectQuickModels: __s.selectQuickModels, sendMessage: __s.sendMessage, autoResizeInput: __s.autoResizeInput, handleChatInputFocus: __s.handleChatInputFocus, handleChatInputBlur: __s.handleChatInputBlur, stopGeneration: __s.stopGeneration, clearChat: __s.clearChat, toggleChatFullscreen: __s.toggleChatFullscreen,
             handleConfirm: __s.handleConfirm, handleCancel: __s.handleCancel, // Export handlers
@@ -650,7 +617,7 @@ const app = createApp({
             },
 
             showRegexEditor: __s.showRegexEditor, showWorldInfoEditor: __s.showWorldInfoEditor, editingRegex: __s.editingRegex, editingWorldInfo: __s.editingWorldInfo, worldInfoKeysText: __s.worldInfoKeysText, updateEditingWorldInfoKeys: __s.updateEditingWorldInfoKeys,
-            worldInfoSettings: __s.worldInfoSettings, showWorldInfoSettings: __s.showWorldInfoSettings, showMemorySettings: __s.showMemorySettings, settingsHelpTopic: __s.settingsHelpTopic, showActiveToolSettings: __s.showActiveToolSettings, showUiTemplateSettings: __s.showUiTemplateSettings, estimatedGenerationTime: __s.estimatedGenerationTime, currentWaitTime: __s.currentWaitTime,
+            worldInfoSettings: __s.worldInfoSettings, showWorldInfoSettings: __s.showWorldInfoSettings, settingsHelpTopic: __s.settingsHelpTopic, showActiveToolSettings: __s.showActiveToolSettings, showUiTemplateSettings: __s.showUiTemplateSettings, estimatedGenerationTime: __s.estimatedGenerationTime, currentWaitTime: __s.currentWaitTime,
             globalConfirmModal: __s.globalConfirmModal,
 
             // User Setup Method

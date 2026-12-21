@@ -21,7 +21,7 @@ function harness() {
     nextTick: async () => {}, requestAnimationFrame: fn => fn(), document: { getElementById: () => null },
     setTimeout: fn => setTimeout(fn, 0), clearTimeout, setInterval: () => 1, clearInterval() {},
     generateUUID: () => `id-${++id}`, getMainDb: () => ({}), initDB: async () => {},
-    cloneForStorage: plain, prepareClassicMemoriesForRuntime: plain,
+    cloneForStorage: plain,
     getScopedStoredValue: get, setScopedStoredValue: set,
     getStoredValue: async () => null, setStoredValue: async () => {}
   });
@@ -31,12 +31,11 @@ function harness() {
   context.BUILTIN_PROMPTS = context.window.RPHubBuiltinContent.prompts;
   const state = {
     currentCharacter: { value: { uuid: 'a', name: '小A', first_mes: '新开场', wechatEnabled: true, wechatSpeed: 'fast' } },
-    chatHistory: { value: [] }, classicMemories: { value: [] }, conversationRevision: 0,
+    chatHistory: { value: [] }, conversationRevision: 0,
     isConversationClearing: { value: false }, storyBranchSwitching: { value: false }, switchingCharacterIndex: { value: -1 },
-    _classicMemoriesLoaded: true, _classicExtractionEpoch: 0,
-    memorySettings: { enabled: false }, activeStoryBranchId: { value: 'main' },
+    activeStoryBranchId: { value: 'main' },
     settings: { apiUrl: 'https://mock.local/v1', apiKey: 'k', model: 'mock', storyRecapKeepTurns: 0 },
-    user: { name: '玩家' }, userInput: { value: '' }, retryingClassicMemoryId: { value: '' },
+    user: { name: '玩家' }, userInput: { value: '' },
     worldInfo: { value: [] }, presets: { value: [] }, pendingActiveWechatMessages: [],
     getCurrentStoryBranchScopeId: () => scope,
     showToast: (...args) => toasts.push(args), buildUserInfoPrompt: () => '', processRegex: text => text,
@@ -46,13 +45,12 @@ function harness() {
     getPostprocessedChatMessages: history => history,
     requestTrackedChatCompletion: async options => { requests.push(options); return { content: '{"messages":[]}' }; },
     stopGeneration() {}, waitForConversationIdle: async () => true,
-    abortConversationBackgroundWork: () => { state._classicExtractionEpoch++; },
+    abortConversationBackgroundWork: () => {},
     debouncedSave: { cancel() {} }, chatHistorySaveQueue: Promise.resolve(),
     clearPendingChatImages() {}, clearPendingCardInteraction() {}, resetChatRenderWindow() {},
-    clearStoryBranchTransientContext() {}, resetMemoryRecallFailure() {}, resetUiTemplateRuntimeState() {},
+    clearStoryBranchTransientContext() {}, resetUiTemplateRuntimeState() {},
     pruneUiTemplateChangesFromTurn() {}, saveGlobalUiTemplateRuntimeForCharacter() {}, updateCurrentStoryBranchSummary() {},
     saveCharactersNow: async () => {}, saveData: async () => {}, saveStoryBranchesForCharacter: async () => {}, globalUiTemplates: { value: [] },
-    trimClassicMemoriesToTurn: (items, turn) => items.filter(item => item.turn <= turn),
     stripDisabledImageGenContext: text => text, stripNextResponsePrompt: text => text, stripUiTemplateContextInjection: text => text
   };
   context.window.RPHubAppSections.wechat(state);
@@ -85,47 +83,43 @@ test('刚切入微信尚未发送时，本段为空，不能删除前轮 RP', ()
   assert.equal(plan.removed.length, 0);
   assert.equal(plan.history.length, 4);
 });
-test('清空全部同步删除旧 RP 镜像、微信、记忆和未加载提要', async () => {
+test('清空全部同步删除旧 RP 镜像、微信和未加载提要', async () => {
   const h = harness(), s = h.state;
   s.chatHistory.value = history(); s.replaceWechatTimeline(timeline());
-  s.classicMemories.value = [{ turn: 1, summary: '旧记忆', embeddingQ: 'AA' }];
   h.stored.set('story_recap/branch-a', { text: '磁盘旧提要', coversThroughTurn: 2 });
   h.stored.set('chat/branch-other', [{ content: '其它分支保留' }]);
   await s.openConversationClear('rp');
   assert.equal(await s.clearConversationContent('all'), true);
   assert.equal(s.chatHistory.value[0].content, '新开场');
-  for (const key of ['classic_memories', 'wechat_timeline', 'wechat_media_tasks']) assert.deepEqual(h.stored.get(`${key}/branch-a`), []);
+  for (const key of ['wechat_timeline', 'wechat_media_tasks']) assert.deepEqual(h.stored.get(`${key}/branch-a`), []);
+  assert.equal(h.stored.get('classic_memories/branch-a'), undefined, '旧版逐轮记忆不再写入');
   assert.equal(h.stored.get('story_recap/branch-a'), null);
   assert.equal(h.stored.get('chat/branch-other')[0].content, '其它分支保留');
   await s.ensureWechatTimelineLoaded(true);
   await s.ensureStoryRecapLoaded(true);
   await s.runWechatGeneration();
   assert.equal(h.requests.length, 1);
-  assert.doesNotMatch(JSON.stringify(h.requests[0].messages), /删除RP2|保留答复1|旧记忆|磁盘旧提要|删除微信2/);
+  assert.doesNotMatch(JSON.stringify(h.requests[0].messages), /删除RP2|保留答复1|磁盘旧提要|删除微信2/);
 });
-test('清掉已进入提要的微信本段会作废提要；较早 RP 记忆保留', async () => {
+test('清掉已进入提要的微信本段会作废提要', async () => {
   const h = harness(), s = h.state;
   s.chatHistory.value = history(); s.replaceWechatTimeline(timeline());
-  s.classicMemories.value = [{ turn: 1, summary: '前轮摘要' }];
   s.replaceStoryRecap({ text: '包含删除微信2', coversThroughTurn: 2, coversWechatCount: 2 });
   await s.openConversationClear('wechat');
   assert.equal(await s.clearConversationContent('segment'), true);
   assert.equal(s.chatHistory.value.length, 4);
-  assert.equal(s.classicMemories.value.length, 1);
   assert.equal(s.storyRecap.value, null);
   await s.runWechatGeneration();
   assert.equal(h.requests.length, 1);
   assert.doesNotMatch(JSON.stringify(h.requests[0].messages), /删除微信2/);
 });
-test('RP 本段清理裁剪对应总结，并保留前轮提要', async () => {
+test('RP 本段清理保留前轮提要', async () => {
   const h = harness(), s = h.state;
   s.chatHistory.value = history(); s.replaceWechatTimeline(timeline().slice(0, -1));
-  s.classicMemories.value = [{ turn: 1, summary: '保留记忆' }, { turn: 2, summary: '删除记忆' }];
   s.replaceStoryRecap({ text: '前轮提要', coversThroughTurn: 1, coversWechatCount: 1 });
   await s.openConversationClear('rp');
   assert.equal(await s.clearConversationContent('segment'), true);
   assert.equal(s.chatHistory.value.length, 2);
-  assert.equal(s.classicMemories.value.length, 1);
   assert.equal(s.storyRecap.value.text, '前轮提要');
 });
 test('存储事务失败保留原聊天，且不显示成功', async () => {

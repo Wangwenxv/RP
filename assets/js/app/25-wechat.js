@@ -31,7 +31,6 @@
         // 段数不单独限——最终统一按 WECHAT_HISTORY_LIMIT 裁消息条数。
         // 每条消息不截断（保留完整原文；截断会把用户名、台词切一半）。
         const WECHAT_RP_SEGMENT_MESSAGES = 16;
-        const WECHAT_MEMORY_LIMIT = 10;
         const WECHAT_TIMELINE_KEY = 'wechat_timeline';
         const WECHAT_TIME_TAGS_KEY = 'wechat_time_tags';
         const DEFAULT_WECHAT_TIME_TAGS = [
@@ -907,29 +906,6 @@
             .map(preset => ({ role: preset.role, content: preset.wechatContent.trim() }));
 
         /**
-         * RP 长期记忆（classicMemories）：RP 侧用它替换掉被压缩的旧轮次。
-         * 微信侧只拿得到最近若干轮的近况摘要，更早的剧情就靠这段兜底。
-         */
-        const buildWechatMemory = () => {
-            if (!__s.memorySettings?.enabled || __s.storyRecap?.value?.timelineCut) return '';
-            // 被前情提要覆盖的轮次不再重复注入这份逐轮记忆（提要已代表那段内容）
-            const recapTurnCount = Number(__s.storyRecap?.value?.coversThroughTurn) || 0;
-            const memories = (__s.classicMemories?.value || [])
-                .filter(memory => memory?.enabled !== false && String(memory?.summary || '').trim())
-                .filter(memory => Number(memory.turnEnd ?? memory.turn) > recapTurnCount);
-            if (!memories.length) return '';
-            return memories.slice(-WECHAT_MEMORY_LIMIT).map((memory) => {
-                const start = Number(memory.turnStart ?? memory.turn);
-                const end = Number(memory.turnEnd ?? memory.turn);
-                const label = Number.isFinite(start) && Number.isFinite(end) && end > start
-                    ? `第 ${start}–${end} 轮`
-                    : (Number.isFinite(start) ? `第 ${start} 轮` : '');
-                const summary = String(memory.summary).trim();
-                return label ? `【${label}】${summary}` : summary;
-            }).join('\n');
-        };
-
-        /**
          * 组装「可用表情包目录」注入 system prompt（docs/ARCHITECTURE.md §9.4）。
          * 只带 name + description——模型全程看不到图，靠描述挑名字，前端按名字贴图。
          * 库为空时返回空串：不注入，模型退回 PROTOCOL 里的 emoji 模式（零配置默认不变）。
@@ -955,6 +931,7 @@
             return wxProtocol.buildSystemPrompt(buildWechatCharacterCard(), {
                 characterName: String(char.wechatPeerName || '').trim() || char.name || '',
                 userName: __s.user.name,
+                agencyControls: char.agencyControls,
                 presetRules: buildWechatPresetRules(),
                 worldInfo: buildWechatWorldInfo(),
                 userInfo: __s.buildUserInfoPrompt(),
@@ -968,23 +945,10 @@
                 voicePrompt: __s.buildWechatVoicePrompt?.(),
                 extraRules: `【跨场景连续性】微信是同一段 roleplay 剧情中人物的通信渠道。`
                     + `继承已建立的称呼、关系、默契，也继承最新已发生剧情中的处境、行动、身体状态、手机/通信条件和情绪。`
-                    + `打开微信面板或收到消息不会让人物离开原场景、解除限制或自动读到消息；不要重来一遍自我介绍。`,
-                memory: buildWechatMemory()
+                    + `打开微信面板或收到消息不会让人物离开原场景、解除限制或自动读到消息；不要重来一遍自我介绍。`
             });
         };
         __s.buildWechatSystemPrompt = buildWechatSystemPrompt;
-
-        /**
-         * 只保留最后一个 RP 剧情块（**无前情提要时**的兜底）。
-         * 记忆启用但还没手动压缩时沿用旧做法：更早的交给【长期记忆】。
-         * 一旦有了前情提要，改由 recap 覆盖范围精确裁剪（见 buildWechatModelMessages）。
-         */
-        const dropEarlierRpBlocks = (entries) => {
-            let lastRpIndex = -1;
-            entries.forEach((entry, index) => { if (entry.rp) lastRpIndex = index; });
-            if (lastRpIndex === -1) return entries;
-            return entries.filter((entry, index) => !entry.rp || index === lastRpIndex);
-        };
 
         /**
          * 前情提要的覆盖边界：被覆盖的 RP 消息最大 chatHistory 索引 + 微信消息条数。
@@ -1125,12 +1089,8 @@
                 kept = entries.filter(entry => entry.rp
                     ? (preserveRecapTail || (coverage.rpMaxIndex >= 0 && entry.maxRpIndex > coverage.rpMaxIndex))
                     : !(Number.isFinite(entry.wxSeen) && entry.wxSeen <= coverage.wxCount));
-            } else if (segmented) {
-                kept = entries;
             } else {
-                const memoryCoversHistory = __s.memorySettings?.enabled === true
-                    && (__s.classicMemories?.value || []).length > 0;
-                kept = memoryCoversHistory ? dropEarlierRpBlocks(entries) : entries;
+                kept = entries;
             }
 
             const merged = [];
@@ -1936,7 +1896,7 @@
                 const dataUrl = await compressImage(await fileToDataURL(file), 200, 0.7);
                 if (which === 'user') {
                     __s.user.avatar = dataUrl;
-                    await __s.saveData({ saveMemories: false, saveCharacters: false });
+                    await __s.saveData({ saveCharacters: false });
                 } else {
                     const char = __s.currentCharacter.value;
                     if (!char) return;

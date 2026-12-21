@@ -7,14 +7,16 @@ function harness() {
   let scopeId = 'branch-a', reads = 0;
   const c = vm.createContext({ window: {}, console, DOMException, AbortController,
     ref: value => ({ value }), computed: get => ({ get value() { return get(); } }), watch() {},
-    getMainDb: () => true, getScopedStoredValue: async () => null,
+    getMainDb: () => true,
+    getScopedStoredValue: async key => key === 'story_recap'
+      ? { text: '旧提要（仅概要，缺少钥匙细节）', coversThroughTurn: 1, coversWechatCount: 0 } : null,
     stripUiTemplateUpdateBlock: text => text.replace(/<ui_template_updates>[\s\S]*?<\/ui_template_updates>/g, '') });
   for (const file of ['built-in-content.js', 'wechat-time.js', 'wechat-protocol.js', 'wechat-media.js', 'history-retrieval.js']) vm.runInContext(read(file), c);
   c.window.RPHubUtils = { parseCot: text => ({ main: text.replace(/<cot>[\s\S]*?<\/cot>/g, '') }) };
-  const s = { settings: { historyRetrievalEnabled: true }, memorySettings: { enabled: true },
+  const s = { settings: { historyRetrievalEnabled: true },
     currentCharacter: { value: { uuid: 'char-a', name: '苏祈雪', wechatEnabled: true } }, user: { name: '陈璃' },
     conversationRevision: 0, wechatMediaEpoch: 0, chatHistory: { value: [] }, wechatTimeline: { value: [] },
-    classicMemories: { value: [{ summary: '仅概要，缺少钥匙细节' }] }, storyRecap: { value: null },
+    storyRecap: { value: { text: '旧提要（仅概要，缺少钥匙细节）', coversThroughTurn: 1, coversWechatCount: 0 } },
     getCurrentStoryBranchScopeId: () => scopeId,
     getEnabledActiveTools: () => [], buildActiveToolDefinitions: () => [], parseNativeActiveToolCall: () => ({ oldParser: true }),
     shouldRequireActiveToolCall: tools => tools.length > 0, getActiveToolInvocationReminder: () => '旧工具提醒', buildActiveToolSystemPrompt: () => '',
@@ -27,6 +29,7 @@ function harness() {
   for (const [file, section] of [['26-recap.js', 'recap'], ['34-history-retrieval.js', 'historyRetrieval']]) {
     vm.runInContext(read('app/' + file), c); c.window.RPHubAppSections[section](s);
   }
+  s.storyRecap.value = { text: '旧提要（仅概要，缺少钥匙细节）', coversThroughTurn: 1, coversWechatCount: 0 };
   const call = (name, args) => ({ id: name, type: 'function', function: { name, arguments: JSON.stringify(args) } });
   return { c, s, call, reads: () => reads, scope: value => { scopeId = value; },
     search: (query, budget, signal) => s.executeHistoryRetrievalTool(call('tool_search_history', { query }), signal, budget),

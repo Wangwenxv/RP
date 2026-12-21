@@ -306,7 +306,6 @@
             model: __s.settings.model || __s.settings.qualityModel || __s.settings.balancedModel || __s.settings.fastModel,
             temperature: __s.settings.temperature, stream: __s.settings.stream, reasoningEffort: __s.settings.reasoningEffort,
             contextBudget: Math.max(12000, Number(worldContextBudget.value) || 60000), memoryEnabled: worldMemoryEnabled.value, maxWorldCalls: 18,
-            summaryModel: __s.memorySettings?.classicModel,
             onActivity: reportActivity,
             onUsage: (usage, metadata) => __s.recordApiUsage?.(usage, { type: 'world', model: __s.settings.model,
                 apiUrl: __s.settings.apiUrl, apiKey: __s.settings.apiKey, ...metadata }),

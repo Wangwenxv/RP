@@ -16,10 +16,7 @@
     window.RPHubAppSections.methodsModels = function (__s) {
         const openModelSelector = (target) => {
             __s.modelSelectionTarget.value = target;
-            if (target === 'memoryEmbeddingModel') {
-                __s.modelSearchQuery.value = 'embedding';
-                __s.activeModelTag.value = 'all';
-            } else if (__s.modelSearchQuery.value === 'embedding') {
+            if (__s.modelSearchQuery.value === 'embedding') {
                 __s.modelSearchQuery.value = '';
             }
             __s.showModelSelector.value = true;
@@ -42,17 +39,6 @@
         };
         __s.selectQuickModels = selectQuickModels;
         const selectModel = (modelId) => {
-            if (__s.modelSelectionTarget.value === 'memoryEmbeddingModel') {
-                __s.memorySettings.embeddingModel = modelId;
-                __s.showModelSelector.value = false;
-                return;
-            }
-            if (__s.modelSelectionTarget.value === 'memoryClassicModel') {
-                __s.memorySettings.classicModel = modelId;
-                __s.showModelSelector.value = false;
-                return;
-            }
-
             __s.settings[__s.modelSelectionTarget.value] = modelId;
 
             if (

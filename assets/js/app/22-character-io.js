@@ -190,7 +190,7 @@
                                     const scope = __s.getStoryBranchScopeId(char.uuid, branch.id), record = prepared.chats.get(branch.id);
                                     writes.push([`chat_${scope}`, record.messages]);
                                     if (parsed.version === 2) writes.push([`wechat_timeline_${scope}`, record.wechatTimeline],
-                                        [`classic_memories_${scope}`, record.classicMemories], [`story_recap_${scope}`, record.storyRecap], [`wechat_media_tasks_${scope}`, []]);
+                                        [`story_recap_${scope}`, record.storyRecap], [`wechat_media_tasks_${scope}`, []]);
                                 }
                                 writes.push([`branches_${char.uuid}`, { version: 1, activeBranchId: importedActiveId, branches: cloneForStorage(importedBranches) }]);
                                 const hasWechat = parsed.version === 2 && [...prepared.chats.values()].some(record => record.wechatTimeline.some(item => item.channel === 'wechat'));
@@ -211,7 +211,6 @@
                             __s.chatHistory.value = activeChat.length
                                 ? __s.prepareLoadedChatHistoryForDisplay(activeChat)
                                 : __s.createInitialChatHistory(char);
-                            await __s.loadCharacterMemories(__s.getStoryBranchScopeId(char.uuid, importedActiveId), ' during branch chat import');
                             if (parsed.version === 2) {
                                 __s.replaceWechatTimeline(activeRecord.wechatTimeline, __s.getCurrentStoryBranchScopeId());
                                 __s.replaceStoryRecap(activeRecord.storyRecap, __s.getCurrentStoryBranchScopeId());
@@ -315,7 +314,6 @@
                 if (isCurrentCharacter) {
                     await __s.flushPendingChatHistorySave();
                     await __s.flushPendingWechatSave();
-                    await __s.saveClassicMemoriesNow();
                 }
                 const savedBranches = char.uuid ? await getScopedStoredValue('branches', char.uuid) : null;
                 const branches = isCurrentCharacter
@@ -336,8 +334,8 @@
                         messages = await getScopedStoredValue('chat', index);
                     }
                     const scope = __s.getStoryBranchScopeId(char.uuid, branch.id);
-                    const [timeline, memories, recap] = await Promise.all([
-                        getScopedStoredValue('wechat_timeline', scope), getScopedStoredValue('classic_memories', scope), getScopedStoredValue('story_recap', scope)
+                    const [timeline, recap] = await Promise.all([
+                        getScopedStoredValue('wechat_timeline', scope), getScopedStoredValue('story_recap', scope)
                     ]);
                     const wechatTimeline = Array.isArray(timeline) ? cloneForStorage(timeline) : [];
                     for (const item of wechatTimeline) if (item.type === 'sticker' && !item.stickerImage) {
@@ -347,7 +345,6 @@
                         branchId: branch.id,
                         messages: Array.isArray(messages) ? cloneForStorage(messages) : [],
                         wechatTimeline,
-                        classicMemories: Array.isArray(memories) ? cloneForStorage(memories) : [],
                         storyRecap: recap ? cloneForStorage(recap) : null
                     };
                 }));

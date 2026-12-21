@@ -96,31 +96,13 @@
             await __s.chatHistorySaveQueue;
         };
         __s.flushPendingChatHistorySave = flushPendingChatHistorySave;
-        const saveMemorySettingsNow = async () => {
-            if (!__s._initComplete) return;
-            if (!getMainDb()) await initDB();
-            await setStoredValue('memory_settings', cloneForStorage(__s.memorySettings), { clone: false });
-        };
-        __s.saveMemorySettingsNow = saveMemorySettingsNow;
-        const saveClassicMemoriesNow = async (
-            storyScopeId = getCurrentStoryBranchScopeId(),
-            memorySource = __s.classicMemories.value
-        ) => {
-            const revision = __s.conversationRevision;
-            if (__s.isConversationClearing?.value) return;
-            if (!storyScopeId || (!__s._classicMemoriesLoaded && memorySource === __s.classicMemories.value)) return;
-            if (!getMainDb()) await initDB();
-            if (revision !== __s.conversationRevision) return;
-            await setScopedStoredValue('classic_memories', storyScopeId, cloneForStorage(memorySource), { clone: false });
-        };
-        __s.saveClassicMemoriesNow = saveClassicMemoriesNow;
         const saveCharactersNow = async () => {
             if (!getMainDb()) await initDB();
             await setStoredValue('characters', unwrapForStorage(__s.characters.value), { clone: false });
         };
         __s.saveCharactersNow = saveCharactersNow;
         const saveData = async (options = {}) => {
-            const { saveMemories = true, saveCharacters = true, saveChat = true, throwOnError = false } = options;
+            const { saveCharacters = true, saveChat = true, throwOnError = false } = options;
             try {
                 if (!getMainDb()) await initDB();
                 __s.settings.contextSize = __s.MAX_CONTEXT_SIZE;
@@ -150,11 +132,6 @@
                     if (throwOnError && !saved) throw new Error('当前聊天记录尚未保存，完整备份已停止');
                 }
 
-                // Save Memory State
-                await saveMemorySettingsNow();
-                if (saveMemories) {
-                    await saveClassicMemoriesNow();
-                }
             } catch (e) {
                 console.error('Save failed:', e);
                 if (e.name === 'QuotaExceededError') {
@@ -172,13 +149,11 @@
             try {
                 const storyScopeId = getCurrentStoryBranchScopeId();
                 const historySource = __s.chatHistory.value;
-                const classicMemorySource = __s.classicMemories.value;
                 if (saveTemplateRuntime) {
                     __s.saveGlobalUiTemplateRuntimeForCharacter(__s.currentCharacter.value, __s.activeStoryBranchId.value);
                 }
                 if (!getMainDb()) await initDB();
                 await saveChatHistoryNow(storyScopeId, historySource);
-                await saveClassicMemoriesNow(storyScopeId, classicMemorySource);
                 if (saveTemplateRuntime) {
                     await saveCharactersNow();
                     await setStoredValue('global_ui_templates', __s.globalUiTemplates.value);
@@ -189,14 +164,6 @@
         };
         __s.saveConversationMutationNow = saveConversationMutationNow;
 
-        // Auto-save memory settings when changed (debounced to avoid lag on slider drag)
-        __s._memorySettingsSaveTimer = null;
-        watch(__s.memorySettings, () => {
-            clearTimeout(__s._memorySettingsSaveTimer);
-            __s._memorySettingsSaveTimer = setTimeout(() => {
-                saveMemorySettingsNow().catch(e => console.error('Save memory settings failed:', e));
-            }, 500);
-        }, { deep: true });
         const loadData = async () => {
             try {
                 await initDB();
@@ -247,6 +214,11 @@
                     __s.normalizeApiProviderSettings();
                 }
                 __s.settings.wechatImagePreset = window.RPHubImageGeneration.selectedPreset(__s.settings);
+                // 旧版默认保留 4 轮（且 RP 与微信分开计轮），升级后默认保留 1 轮；用户明确改过的其他值不动。
+                if (Number(savedSettings?.storyRecapKeepTurnsVersion || 0) < 2 && __s.settings.storyRecapKeepTurns === 4) {
+                    __s.settings.storyRecapKeepTurns = 1;
+                }
+                __s.settings.storyRecapKeepTurnsVersion = 2;
                 if ((!savedSettings || Number(savedSettings.fontFamilyVersion || 0) < 4) && __s.settings.fontFamily === 'serif') {
                     __s.settings.fontFamily = 'modern';
                 }
@@ -337,11 +309,6 @@
                 if (lastCharIndex !== undefined) {
                     __s.lastActiveCharacterId.value = lastCharIndex;
                 }
-
-                // Load Memory Settings
-                const savedMemorySettings = await getStoredValue('memory_settings');
-                if (savedMemorySettings) Object.assign(__s.memorySettings, savedMemorySettings);
-                __s.normalizeMemorySettings();
 
                 const savedTokenUsageHistory = await getStoredValue('token_usage_history');
                 if (Array.isArray(savedTokenUsageHistory)) {

@@ -133,7 +133,6 @@
                 const useThinkingOpening = __s.usesThinkingCotTag(__s.settings.model);
                 const uiTemplateAnalysisEnabled = __s.isUiTemplateAnalysisEnabled();
                 const cotPresetContent = buildCotPresetContent({
-                    memoryEnabled: __s.memorySettings.enabled,
                     uiTemplateAnalysisEnabled,
                     storyPanelsEnabled: __s.isStoryPanelsEnabled.value,
                     useThinkingOpening
@@ -159,7 +158,6 @@
                     const existingPreset = __s.presets.value.find(item => item.name === preset.name);
                     if (!existingPreset) return;
                     existingPreset.content = buildCotPresetContent({
-                        memoryEnabled: __s.memorySettings.enabled,
                         uiTemplateAnalysisEnabled,
                         useThinkingOpening,
                         prefillPhase,
@@ -170,7 +168,6 @@
             };
             syncDynamicPresetContent();
             watch([
-                () => __s.memorySettings.enabled,
                 () => __s.settings.uiTemplateEnabled,
                 () => __s.settings.uiTemplateMainModelAnalysis,
                 () => __s.activeUiTemplates.value.length,
@@ -182,9 +179,9 @@
             __s.removeLegacyUserRegex();
 
             // Save enforced defaults immediately (仅保存预设/正则等结构性数据)
-            __s.saveData({ saveMemories: false, saveCharacters: false, saveChat: false });
+            __s.saveData({ saveCharacters: false, saveChat: false });
 
-            // 初始化守卫解除：此后 saveData 才允许写入 user / memorySettings
+            // 初始化守卫解除：此后 saveData 才允许写入 user / settings
             __s._initComplete = true;
 
             // Restore Last Active Session
@@ -222,8 +219,6 @@
 
                 if (char.recentGenerationTimes) __s.recentGenerationTimes.value = JSON.parse(JSON.stringify(char.recentGenerationTimes));
                 else __s.recentGenerationTimes.value = [];
-
-                await __s.loadCharacterMemories(__s.getStoryBranchScopeId(char.uuid), ' on restore');
 
                 // Enforce special rules (Nai画图正则 & 自动生图)
                 __s.enforceSpecialRules();

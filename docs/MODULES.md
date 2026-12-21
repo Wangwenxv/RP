@@ -7,27 +7,25 @@
 | 01 | `01-state-app-shell.js` | 全局 UI 状态：弹窗可见性、生成/接收中标志、Toast、DOM 模板引用、移动端视口适配、导航开关、API 状态灯 |
 | 02 | `02-state-settings.js` | 用户人设、`settings`、字体、API 提供商选择与归一化、模型模式/推理强度、聊天模型槽位（数据层，设置页在用）、聊天区模型下拉菜单（`chatModelMenuModels` / `selectChatModel`） |
 | 03 | `03-state-chat.js` | 角色列表、`chatHistory`、渲染窗口、预设与文风过滤、会话轮次快照、正则/世界书/UI 模板列表 |
-| 04 | `04-state-memory-tools.js` | 记忆常量与状态（经典记忆、记忆设置）、主动工具定义与归一化、各类设置弹窗开关 |
+| 04 | `04-state-memory-tools.js` | 主动工具定义与归一化（含侵略性设置归一化）、各类设置弹窗开关（旧记忆状态已移除） |
 | 05 | `05-state-editing-export.js` | 编辑器草稿（角色/预设/模板/正则/世界书/工具）、剧情分支视图状态、token 用量与存储统计接线、导出弹窗、内嵌页（生成器/广场/小说）、拖拽排序 |
 | 06 | `06-persistence.js` | 聊天记录防抖保存与失败重试、`saveData` 总落盘、`loadData` 启动加载 |
 | 07 | `07-image-gen-autosave.js` | 自动生图开关与任务、生成图重抽/补水合、生图正则同步、`debounce` 与自动保存 |
 | 08 | `08-scoped-uitemplate.js` | `currentCharacter`、角色作用域资源合成（正则/UI 模板）、UI 模板运行时（状态重建、上下文注入、更新应用） |
-| 09 | `09-chat-display-branch.js` | 收藏与角色过滤、聊天渲染窗口与滚动锚点、指定 RP 楼层回跳、剧情分支路线图与拖拽、经典记忆查找、压缩率统计、模型标签过滤 |
+| 09 | `09-chat-display-branch.js` | 收藏与角色过滤、聊天渲染窗口与滚动锚点、指定 RP 楼层回跳、剧情分支路线图与拖拽、模型标签过滤 |
 | 10 | `10-methods-core.js` | `showToast`、确认框、正则管线 `processRegex`、Markdown 渲染与消息布局判断 |
 | 11 | `11-methods-models.js` | 模型选择器、连接状态检查、停止生成与中断安全处理 |
 | 12 | `12-methods-chat-send.js` | 聊天图片附件（选择、保存、描述、按需查看）、`sendMessage` 入口、滚到底部、清空对话 |
-| 13 | `13-methods-message-ops.js` | 全屏、复制/编辑/删除/重新生成消息、UI 模板更新运行（`updateUiTemplatesFromChat`）、记忆与会话绑定清理 |
+| 13 | `13-methods-message-ops.js` | 全屏、复制/编辑/删除/重新生成消息、UI 模板更新运行（`updateUiTemplatesFromChat`）、会话后台工作取消（`abortConversationBackgroundWork`） |
 | 14 | `14-tools-runtime.js` | 主动工具定义装配与系统提示词、思考链包裹、下一回复提示注入 |
 | 15 | `15-generate.js` | **主生成管线 `generateResponse`**（上下文组装 → 流式请求 → 工具调用循环 → 后处理），全应用最大单函数 |
-| 16 | `16-memory-extraction.js` | 经典记忆抽取（单轮/二级压缩）、向量嵌入与索引、增强记忆选择 |
 | 17 | `17-retrieval-web-tools.js` | 关键词检索工具、Tavily 联网搜索/抓取、随机数工具、原生工具调用解析 |
 | 18 | `18-tools-ui.js` | 工具调用 UI 组件生成、状态机、思考摘要折叠、时间线构建 |
-| 19 | `19-memory-batch.js` | 记忆批量抽取、后台巡逻、中断与恢复 |
 | 20 | `20-character-crud.js` | 角色/UI 模板增删改、角色删除与批量删除、特殊规则（`enforceSpecialRules`） |
-| 21 | `21-character-lifecycle.js` | 初始会话创建、角色切换（`selectCharacter`）、剧情分支持久化与切换、角色记忆加载、头像上传 |
+| 21 | `21-character-lifecycle.js` | 初始会话创建、角色切换（`selectCharacter`）、剧情分支持久化与切换、头像上传 |
 | 22 | `22-character-io.js` | 世界书归一化/导入导出、角色卡/聊天记录/PNG 导出、预设增删改 |
 | 23 | `23-lifecycle.js` | 启动 watcher、`onMounted` 初始化全流程、`onBeforeUnmount` 清理（无导出成员，纯副作用） |
-| 24 | `24-late-helpers.js` | 流式正文截断 `processMainContent`、用户人设切换、记忆展示与统计滑块 |
+| 24 | `24-late-helpers.js` | 流式正文截断 `processMainContent`、用户人设切换 |
 | 25 | `25-wechat.js` | **微信子系统**：统一时间线、进出微信、上下文、空回、工具续写、回复播放、单条消息编辑/删除与作用域防护 |
 | 26 | `26-recap.js` | RP/微信交错前情提要、覆盖边界、保留原文、预览日期与回跳 |
 | 27 | `27-wechat-media.js` | 图片提示与按需目录、相册、实际图片与描述卡片、新图视觉输入、查看工具、图片任务 |
@@ -47,11 +45,12 @@
 ## 速查：我要改 X，去哪个文件？
 
 - **发送/回复流程**：入口 `12` → 主管线 `15` → 后处理 `13`/`10`
-- **上下文组装（角色卡/世界书/记忆如何进 prompt）**：`15`（装配）+ `08`（UI 模板注入）+ `16`（增强记忆召回）+ `data-services.js`（`RPHubContextUtils`）
+- **上下文组装（角色卡/世界书/前情提要如何进 prompt）**：`15`（装配）+ `08`（UI 模板注入）+ `26`（前情提要）+ `data-services.js`（`RPHubContextUtils`）
 - **聊天记录保存**：`06`（`scheduleChatHistorySave` / `saveChatHistoryNow`）
-- **角色切换时发生了什么**：`21`（`selectCharacter`：停当前工作 → 保存旧角色 → 加载聊天/记忆/分支 → 应用角色作用域资源）
+- **角色切换时发生了什么**：`21`（`selectCharacter`：停当前工作 → 保存旧角色 → 加载聊天/分支 → 应用角色作用域资源）
 - **剧情分支**：状态 `05`、视图与拖拽 `09`、持久化与切换 `21`
-- **记忆系统**：状态与常量 `04`、抽取 `16`、批量 `19`、展示 `24`、查找 `09`
+- **上下文压缩（前情提要）**：`26`（时间线/分段/保留轮数/预览回跳）；旧逐轮记忆、向量召回与补录已整体移除
+- **角色代控开关**：`ui-components.js`（角色编辑器「代控」页）+ `20`（新建/保存归一化）+ `built-in-content.js`（`normalizePlayerAgencyControls` / 提示词）+ `15` / `25`（传入请求）
 - **主动工具**：状态 `04`、定义装配 `14`、联网/关键词/随机数 `17`、UI 时间线 `18`、与主管线的衔接 `15`
 - **自动生图**：`07`
 - **RP 上传图片与回看**：`12`（附件与像素）+ `15`（视觉输入）+ `14/17/18`（查看工具）。见 [RP 上传图片](./rp-chat-images.md)。

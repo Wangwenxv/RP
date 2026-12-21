@@ -10,7 +10,6 @@
         const scope = () => __s.getCurrentStoryBranchScopeId();
         const available = () => __s.settings.historyRetrievalEnabled !== false && !!__s.currentCharacter.value?.uuid
             && (!!String(__s.getStoryRecapText?.() || __s.storyRecap?.value?.text || '').trim()
-                || (__s.memorySettings.enabled && __s.classicMemories.value.some(memory => String(memory.summary || '').trim()))
                 || (__s.wechatTimeline?.value || []).filter(item => item.channel === 'wechat').length > 30);
         __s.historyRetrievalTools = () => available() ? H.definitions : [];
         __s.createHistoryRetrievalBudget = () => ({ scopeId: scope(), characterId: __s.currentCharacter.value?.uuid, revision: __s.conversationRevision,
@@ -23,7 +22,7 @@
             __s.resetHistoryRetrievalBudget();
         };
         __s.buildHistoryRetrievalPrompt = (channel = 'rp') => available()
-            ? '【压缩后的原文检索】前情提要/记忆只是概要。已知剧情日期且需要当天经过，直接用 tool_read_history_day，沿 RP 与微信原有顺序读取。需要更多细节时，将 nextCursor 传给同一天同一渠道的下一次调用。只有人物、地点等线索时用 tool_search_history，再用 tool_read_history 按返回 ID 核对原文。依据充分时直接承接。' + (channel === 'wechat' ? '不限制检索/读取次数，' : '最多四次检索/读取，') + `共 ${resultBudget} 字符结果，仅留本轮。日期推定须结合上下文核对。没找到就说无法确认。` + H.evidenceRule : '';
+            ? '【压缩后的原文检索】前情提要只是概要。已知剧情日期且需要当天经过，直接用 tool_read_history_day，沿 RP 与微信原有顺序读取。需要更多细节时，将 nextCursor 传给同一天同一渠道的下一次调用。只有人物、地点等线索时用 tool_search_history，再用 tool_read_history 按返回 ID 核对原文。依据充分时直接承接。' + (channel === 'wechat' ? '不限制检索/读取次数，' : '最多四次检索/读取，') + `共 ${resultBudget} 字符结果，仅留本轮。日期推定须结合上下文核对。没找到就说无法确认。` + H.evidenceRule : '';
         const cleanRp = message => {
             let text = window.RPHubUtils.parseCot(String(message.content || '')).main;
             text = __s.stripDisabledImageGenContext(__s.stripNextResponsePrompt(__s.stripUiTemplateContextInjection(text)));

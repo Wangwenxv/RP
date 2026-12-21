@@ -116,8 +116,6 @@
         __s.confirmMessage = confirmMessage;
         const confirmCallback = ref(null);
         __s.confirmCallback = confirmCallback;
-        const showMemoryBackfillModal = ref(false);
-        __s.showMemoryBackfillModal = showMemoryBackfillModal;
         const isGenerating = ref(false);
         __s.isGenerating = isGenerating;
         const isRemoteGenerating = ref(false);

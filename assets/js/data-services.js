@@ -406,165 +406,9 @@
     });
 })();
 
-// --- Shared summary memory utilities ---
-(function () {
-    const isEmbeddingLike = value => Array.isArray(value) || ArrayBuffer.isView(value);
-    const markRuntimeRaw = (value) => {
-        if (!value || typeof value !== 'object') return value;
-        return typeof Vue?.markRaw === 'function' ? Vue.markRaw(value) : value;
-    };
-
-
-    const bytesToBase64 = (bytes) => {
-        const source = bytes instanceof Uint8Array
-            ? bytes
-            : new Uint8Array(bytes.buffer, bytes.byteOffset || 0, bytes.byteLength);
-        let binary = '';
-        const chunkSize = 0x8000;
-        for (let i = 0; i < source.length; i += chunkSize) {
-            binary += String.fromCharCode(...source.subarray(i, i + chunkSize));
-        }
-        return btoa(binary);
-    };
-
-    const base64ToInt8Array = (base64) => {
-        const binary = atob(String(base64 || ''));
-        const bytes = new Uint8Array(binary.length);
-        for (let i = 0; i < binary.length; i++) {
-            bytes[i] = binary.charCodeAt(i);
-        }
-        return new Int8Array(bytes.buffer);
-    };
-
-    const quantizeEmbeddingForStorage = (embedding) => {
-        if (!isEmbeddingLike(embedding) || embedding.length === 0) return null;
-        let maxAbs = 0;
-        for (let i = 0; i < embedding.length; i++) {
-            const value = Math.abs(Number(embedding[i]) || 0);
-            if (value > maxAbs) maxAbs = value;
-        }
-        if (maxAbs <= 0) return null;
-
-        const quantized = new Int8Array(embedding.length);
-        for (let i = 0; i < embedding.length; i++) {
-            const scaled = Math.round(((Number(embedding[i]) || 0) / maxAbs) * 127);
-            quantized[i] = Math.max(-127, Math.min(127, scaled));
-        }
-
-        return {
-            embeddingQ: bytesToBase64(new Uint8Array(quantized.buffer)),
-            embeddingScale: maxAbs / 127,
-            embeddingDims: embedding.length,
-            embeddingEncoding: 'int8:maxabs:v1'
-        };
-    };
-
-
-    const normalizeClassicMemoryForRuntime = (memory, includeSources = true) => {
-        if (memory?.classicMemory !== true || !String(memory.summary || '').trim()) return null;
-        const { storyTime: _storedStoryTime, ...memoryData } = memory;
-        const fallbackTurn = Math.max(1, Number(memory.turn) || 1);
-        const secondaryCompressed = memory.secondaryCompressed === true;
-        const turnStart = secondaryCompressed
-            ? Math.max(1, Number(memory.turnStart) || fallbackTurn)
-            : fallbackTurn;
-        const turnEnd = secondaryCompressed
-            ? Math.max(turnStart, Number(memory.turnEnd) || fallbackTurn)
-            : fallbackTurn;
-        const normalized = {
-            ...memoryData,
-            turn: secondaryCompressed ? turnEnd : fallbackTurn,
-            summary: String(memory.summary || '').trim(),
-            sourceUserIds: Array.isArray(memory.sourceUserIds) ? memory.sourceUserIds.filter(Boolean) : [],
-            sourceAssistantIds: Array.isArray(memory.sourceAssistantIds) ? memory.sourceAssistantIds.filter(Boolean) : []
-        };
-        if (secondaryCompressed) {
-            normalized.secondaryCompressed = true;
-            normalized.turnStart = turnStart;
-            normalized.turnEnd = turnEnd;
-            normalized.sourceMemories = includeSources && Array.isArray(memory.sourceMemories)
-                ? memory.sourceMemories.map(item => normalizeClassicMemoryForRuntime(item, false)).filter(Boolean)
-                : [];
-        }
-        return markRuntimeRaw(normalized);
-    };
-
-    const prepareClassicMemoriesForRuntime = (items) => Array.isArray(items)
-        ? items.map(memory => normalizeClassicMemoryForRuntime(memory)).filter(Boolean)
-        : [];
-
-
-    const trimMemoryText = (text, maxLength = 1800) => {
-        const cleanText = String(text || '').replace(/\n{3,}/g, '\n\n').trim();
-        return cleanText.length <= maxLength ? cleanText : `${cleanText.slice(0, maxLength)}...`;
-    };
-
-    const getClassicMemoryKey = (sourceAssistantIds, turn = 0) => {
-        const ids = Array.isArray(sourceAssistantIds) ? sourceAssistantIds.filter(Boolean) : [];
-        return ids.length > 0 ? ids.join('|') : `turn:${Number(turn) || 0}`;
-    };
-
-
-    const normalizeEmbedding = embedding => {
-        const values = isEmbeddingLike(embedding) ? Array.from(embedding) : [];
-        return values.length && values.every(value => typeof value === 'number' && Number.isFinite(value))
-            ? values : [];
-    };
-
-    const cosineSimilarity = (a, b) => {
-        if (!isEmbeddingLike(a) || !isEmbeddingLike(b) || !a.length || a.length !== b.length) return -1;
-        let dot = 0, normA = 0, normB = 0;
-        for (let i = 0; i < a.length; i++) {
-            dot += a[i] * b[i];
-            normA += a[i] * a[i];
-            normB += b[i] * b[i];
-        }
-        return normA && normB ? dot / Math.sqrt(normA * normB) : -1;
-    };
-
-    // 二次压缩仍保留逐轮总结；增强模式只索引这些基础总结。
-    const getSummarySources = items => (Array.isArray(items) ? items : []).flatMap(memory => {
-        if (memory?.enabled === false) return [];
-        return memory?.secondaryCompressed
-            ? getSummarySources(memory.sourceMemories)
-            : memory?.classicMemory && memory.summary ? [memory] : [];
-    });
-
-    const embeddingCache = new WeakMap();
-    const getSummaryEmbedding = memory => {
-        if (!memory?.embeddingQ) return [];
-        const cached = embeddingCache.get(memory);
-        if (cached?.encoded === memory.embeddingQ) return cached.value;
-        try {
-            const value = base64ToInt8Array(memory.embeddingQ);
-            if (value.length !== memory.embeddingDims) return [];
-            embeddingCache.set(memory, { encoded: memory.embeddingQ, value });
-            return value;
-        } catch (_) {
-            return [];
-        }
-    };
-
-    const buildSummaryEmbeddingText = memory =>
-        `用户原输入：\n${memory.sourceUserText || ''}\n\n本轮总结：\n${memory.summary || ''}`;
-
-    window.RPHubMemoryUtils = Object.freeze({
-        buildSummaryEmbeddingText,
-        cosineSimilarity,
-        getClassicMemoryKey,
-        getSummaryEmbedding,
-        getSummarySources,
-        markRuntimeRaw,
-        normalizeEmbedding,
-        prepareClassicMemoriesForRuntime,
-        quantizeEmbeddingForStorage,
-        trimMemoryText
-    });
-})();
 
 // --- Context utilities ---
 (function () {
-    const { prompts: BUILTIN_PROMPTS } = window.RPHubBuiltinContent;
     const escapeXmlAttribute = (value) => String(value ?? '')
         .replace(/&/g, '&amp;')
         .replace(/"/g, '&quot;')
@@ -583,30 +427,6 @@
     };
 
     const isRoleMemoryContextContent = content => String(content || '').trimStart().startsWith('[角色记忆');
-
-    const appendEnhancedMemoryRecall = (messages, memories) => {
-        // A recalled summary already present as a context message should not count as new evidence.
-        const present = new Set(messages.filter(message => typeof message?.content === 'string').map(message => message.content.trim()));
-        memories = memories.filter(memory => !present.has(String(memory.summary || '').trim()));
-        if (!memories.length) return messages;
-        let index = messages.length - 1;
-        while (index >= 0 && (messages[index].role !== 'user' || messages[index].tool_calls)) index--;
-        if (index < 0) return messages;
-        const block = [
-            '<enhanced_memory_recall>',
-            ...BUILTIN_PROMPTS.enhancedMemoryRecallDescription,
-            ...memories.map(memory => [
-                `  <memory_fragment turn="${escapeXmlAttribute(memory.turn)}" similarity="${(memory.score * 100).toFixed(1)}%">`,
-                `    <user_input>${escapeXmlText(memory.sourceUserText)}</user_input>`,
-                `    <summary>${escapeXmlText(memory.summary)}</summary>`,
-                '  </memory_fragment>'
-            ].join('\n')),
-            '</enhanced_memory_recall>'
-        ].join('\n');
-        return messages.map((message, messageIndex) => messageIndex === index
-            ? { ...message, content: `${message.content}\n\n${block}`, _enhancedMemoryRecallCount: memories.length }
-            : message);
-    };
 
     const getMessageSourceIndexes = (message, index, trackSources) => {
         const source = message?._sourceIndexes;
@@ -896,14 +716,11 @@
                 if (entry) injectedWorldInfos.set(getDisplayName(entry), getTriggerText(entry));
             });
 
-            const recallCount = Number(message._enhancedMemoryRecallCount) || 0;
-            const isMemory = recallCount > 0 || (message.role !== 'system' && isRoleMemoryContextContent(message.content));
+            const isMemory = message.role !== 'system' && isRoleMemoryContextContent(message.content);
             if (isMemory) {
-                const memoryName = recallCount ? '增强记忆召回' : '角色记忆';
-                const memoryTrigger = recallCount ? `已注入 ${recallCount} 条总结` : '已注入';
-                injectedWorldInfos.set(memoryName, memoryTrigger);
-                if (!triggeredWorldInfos.some(item => item.name === memoryName)) {
-                    triggeredWorldInfos.push({ name: memoryName, triggers: memoryTrigger });
+                injectedWorldInfos.set('角色记忆', '已注入');
+                if (!triggeredWorldInfos.some(item => item.name === '角色记忆')) {
+                    triggeredWorldInfos.push({ name: '角色记忆', triggers: '已注入' });
                 }
             }
 
@@ -922,12 +739,6 @@
                     '<mark class="bg-yellow-200/80 text-yellow-900 border-b border-yellow-400 font-bold px-0.5 mx-px rounded shadow-sm">$1</mark>'
                 );
             });
-            if (isMemory) {
-                renderedContent = renderedContent.replace(
-                    /&lt;\/?(?:enhanced_memory_recall|memory_fragment)\b[\s\S]*?&gt;/g,
-                    '<mark class="bg-purple-200/80 text-purple-900 border-b border-purple-400 font-bold px-1 rounded shadow-sm">$&</mark>'
-                );
-            }
 
             return {
                 role: message.role,
@@ -1004,7 +815,6 @@
     };
 
     window.RPHubContextUtils = {
-        appendEnhancedMemoryRecall,
         buildContextViewerState,
         buildConversationTurnSnapshot,
         escapeXmlAttribute,

@@ -27,7 +27,7 @@ function harness() {
   const s = {
     currentCharacter: { value: { uuid: 'fixture-char', name: '测试角色', first_mes: '开场', wechatEnabled: true } },
     chatHistory: { value: [{ id: 'opening', role: 'assistant', content: '开场' }, { id: 'u1', role: 'user', content: 'RP1' }, { id: 'a1', role: 'assistant', content: '答复1' }] },
-    classicMemories: { value: [] }, storyRecap: { value: null }, memorySettings: { enabled: false },
+    storyRecap: { value: null },
     activeStoryBranchId: { value: 'main' }, selectedStoryBranchId: { value: 'main' },
     storyBranches: { value: [{ id: 'main', name: '主线' }, { id: 'other', name: '另支' }] },
     storyBranchSwitching: { value: false }, showStoryBranchModal: { value: false },
@@ -39,7 +39,6 @@ function harness() {
     prepareLoadedChatHistoryForDisplay: clone, getPostprocessedChatMessages: items => items,
     buildConversationTurnSnapshot: items => ({ turns: items.filter(item => item.role === 'user') }),
     trimClassicMemoriesToTurn: (items, turn) => items.filter(item => item.turn <= turn),
-    saveClassicMemoriesNow: (scope, value) => set('classic_memories', scope, value),
     saveChatHistoryNow: (scope, value) => set('chat', scope, value),
     saveMemorySettingsNow: async () => {}, saveCharactersNow: async () => {}, flushPendingChatHistorySave: async () => {},
     abortConversationBackgroundWork() {}, saveGlobalUiTemplateRuntimeForCharacter() {}, loadGlobalUiTemplateRuntimeForCharacter() {},

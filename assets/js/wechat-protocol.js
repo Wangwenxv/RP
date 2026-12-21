@@ -139,7 +139,7 @@
      * 组装 system prompt。
      * 协议/人设/能力在前，回复决策与 RP 记忆在后；最后用简短提醒重申自然收尾。
      * @param {string} persona 人设文本（通常是完整角色卡）
-     * @param {{characterName?:string, userName?:string, presetRules?:string, worldInfo?:string, userInfo?:string, relation?:string, scene?:string, memory?:string, rpSummary?:string, stickerRule?:string, stickerCatalog?:string, extraRules?:string, mediaPrompt?:string}} [extra]
+     * @param {{characterName?:string, userName?:string, presetRules?:string, worldInfo?:string, userInfo?:string, relation?:string, scene?:string, rpSummary?:string, stickerRule?:string, stickerCatalog?:string, extraRules?:string, mediaPrompt?:string}} [extra]
      */
     function buildSystemPrompt(persona, extra = {}) {
         const who = String(extra.characterName || '').trim();
@@ -167,11 +167,9 @@
         if (extra.mediaPrompt) parts.push(extra.mediaPrompt);
         if (extra.voicePrompt) parts.push(extra.voicePrompt);
         parts.push(REPLY_DECISION_RULE);
-        // 长期记忆：RP 侧压缩出来的历轮总结，补上「摘要只覆盖最近几轮」之外的旧账。
-        if (extra.memory) parts.push(`【长期记忆】\n${String(extra.memory).trim()}`);
         if (extra.rpSummary) parts.push(`【之前发生的事】\n${extra.rpSummary}`);
         parts.push(window.RPHubBuiltinContent.prompts.buildPlayerAgencyPrompt({
-            userName: extra.userName, characterName: who, channel: 'wechat'
+            userName: extra.userName, characterName: who, channel: 'wechat', agencyControls: extra.agencyControls
         }));
         parts.push(REPLY_DECISION_REMINDER);
         if (extra.positionPrompt) parts.push(extra.positionPrompt);

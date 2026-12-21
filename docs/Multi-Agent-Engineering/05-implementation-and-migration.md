@@ -52,7 +52,7 @@ P1b 是便于对照和早期体验的过渡路径，不是目标架构的终点�
 | `02-state-settings.js` | 新角色请求用显式姓名/关系槽位解析；保留旧模式当前玩家替换 |
 | `06-persistence.js`、`21-character-lifecycle.js` | 区分 legacy scope 与 world scope；UI 切换不改变在途请求身份 |
 | `15-generate.js` | 分离上下文构建和输出执行，P1b 注入来源化世界桥接，P3 接场景结果 |
-| `16-memory-extraction.js`、`19-memory-batch.js`、`26-recap.js` | 新记忆以 actor 观察集为输入；覆盖标记使用事件序列/来源 ID，不把 coversWechatCount 扩成世界语义 |
+| `26-recap.js`（旧 `16-memory-extraction.js`、`19-memory-batch.js` 已于 2026-12-21 删除） | 新记忆以 actor 观察集为输入；覆盖标记使用事件序列/来源 ID，不把 coversWechatCount 扩成世界语义 |
 | `25-wechat.js` | 拆出角色上下文/生成；消息按 senderActorId 与 conversationId；旧 timeline 仅作为兼容投影 |
 | `27/28/29` 媒体模块 | 声音按实际发送者；资源通过会话消息和观察授权，不依赖当前角色 owner |
 | `30-geography.js`、`geography.js` | 复用地图查询，新增 actorId 位置适配；共享地图与个人地点记忆保持分开 |
@@ -111,7 +111,7 @@ P1b 是便于对照和早期体验的过渡路径，不是目标架构的终点�
 可参考的现有入口（它们的当前运行结果需在 P0 实测）：
 
 - `tools/refactor/test-player-agency.cjs`、`test-wechat-silence.cjs`、`test-wechat-time.cjs`。
-- `tools/refactor/test-history-retrieval.cjs`、`test-memory-recall.cjs`。
+- `tools/refactor/test-history-retrieval.cjs`（`test-memory-recall.cjs` 随旧记忆系统删除）。
 - `tools/refactor/test-full-backup.cjs`、`test-conversation-clear.cjs`。
 - `tools/refactor/smoke-wechat.cjs`、`smoke-history-retrieval.cjs`、`smoke-player-agency.cjs`。
 

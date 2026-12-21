@@ -100,7 +100,7 @@
             if (Number(version) === 2 && (!Array.isArray(record.wechatTimeline) || record.wechatTimeline.some(item => !object(item) || !['rp', 'wechat'].includes(item.channel)))) throw new Error('分支缺少微信时间线或包含无效消息');
             if (record.classicMemories !== undefined && (!Array.isArray(record.classicMemories) || record.classicMemories.some(item => !object(item)))) throw new Error('分支总结数据无效');
             if (record.storyRecap !== undefined && record.storyRecap !== null && !object(record.storyRecap)) throw new Error('分支提要数据无效');
-            chats.set(record.branchId, { ...copy(record), wechatTimeline: Number(version) === 2 ? copy(record.wechatTimeline) : [], classicMemories: copy(record.classicMemories || []), storyRecap: copy(record.storyRecap || null) });
+            chats.set(record.branchId, { ...copy(record), wechatTimeline: Number(version) === 2 ? copy(record.wechatTimeline) : [], storyRecap: copy(record.storyRecap || null) });
         }
         for (const id of branchIds) if (!chats.has(id)) throw new Error(`缺少分支 ${id}`);
         const references = [...chats.values()].flatMap(refs);

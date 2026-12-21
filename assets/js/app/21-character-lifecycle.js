@@ -105,10 +105,6 @@
             const storyScopeId = __s.getCurrentStoryBranchScopeId();
             if (!char?.uuid || !storyScopeId) return true;
             const isCurrentRequest = () => switchEpoch === null || switchEpoch === __s._characterSwitchEpoch;
-            if (__s.retryingClassicMemoryId.value) {
-                __s.showToast('请等待当前总结记忆重试完成后再切换分支', 'warning');
-                return false;
-            }
             if (__s.isConversationBusy.value) {
                 __s.stopGeneration();
                 const stopped = await __s.waitForConversationIdle();
@@ -126,18 +122,15 @@
             if (!isCurrentRequest()) return false;
             updateCurrentStoryBranchSummary();
             const historySource = __s.chatHistory.value;
-            const classicMemorySource = __s.classicMemories.value;
             const branchState = {
                 activeBranchId: __s.activeStoryBranchId.value,
                 branches: cloneForStorage(__s.storyBranches.value)
             };
             __s.saveGlobalUiTemplateRuntimeForCharacter();
             await __s.saveChatHistoryNow(storyScopeId, historySource);
-            await __s.saveClassicMemoriesNow(storyScopeId, classicMemorySource);
             if (!isCurrentRequest()) return false;
             await Promise.all([
                 saveStoryBranchesForCharacter(char, branchState),
-                __s.saveMemorySettingsNow(),
                 setStoredValue('global_ui_templates', __s.globalUiTemplates.value),
                 __s.saveCharactersNow()
             ]);
@@ -210,7 +203,7 @@
             const parent = __s.storyBranches.value.find(branch => branch.id === parentId);
             const hasChildren = __s.storyBranches.value.some(branch => branch.parentId === target.id);
             __s.confirmAction(
-                `确定要删除“${target.name}”吗？${hasChildren ? `下级分支会顺延到“${parent?.name || '主线'}”下，` : ''}该分支的聊天、记忆和 UI 状态会被删除，此操作无法撤销。`,
+                `确定要删除“${target.name}”吗？${hasChildren ? `下级分支会顺延到“${parent?.name || '主线'}”下，` : ''}该分支的聊天和 UI 状态会被删除，此操作无法撤销。`,
                 async () => {
                     try {
                         if (target.id === __s.activeStoryBranchId.value) {
@@ -224,7 +217,6 @@
                         const scopeId = __s.getStoryBranchScopeId(char.uuid, target.id);
                         await Promise.all([
                             deleteScopedStoredValue('chat', scopeId),
-                            deleteScopedStoredValue('classic_memories', scopeId),
                             __s.deleteWechatDocumentScope?.(scopeId)
                         ]);
                         __s.getUiTemplatesForRuntime(char).forEach(template => {
@@ -238,7 +230,6 @@
                         __s.selectedStoryBranchId.value = parentId;
                         await Promise.all([
                             saveStoryBranchesForCharacter(char),
-                            __s.saveMemorySettingsNow(),
                             setStoredValue('global_ui_templates', __s.globalUiTemplates.value),
                             __s.saveCharactersNow()
                         ]);
@@ -269,8 +260,7 @@
             let createdBranch = null;
             const previousState = {
                 activeId: __s.activeStoryBranchId.value,
-                chatHistory: __s.chatHistory.value,
-                classicMemories: __s.classicMemories.value
+                chatHistory: __s.chatHistory.value
             };
             try {
                 if (!await saveCurrentStoryBranchState()) return;
@@ -282,14 +272,11 @@
                 const branchNumber = __s.storyBranches.value.filter(branch => branch.id !== STORY_BRANCH_MAIN_ID).length + 1;
                 const branchName = `分支 ${branchNumber}`;
                 const now = Date.now();
-                const [loadedChatHistory, sourceClassicMemories, sourceWechatTimeline] = await Promise.all([
+                const [loadedChatHistory, sourceWechatTimeline] = await Promise.all([
                     loadStoredChatHistory(char, null, parentScopeId),
-                    getScopedStoredValue('classic_memories', parentScopeId),
                     getScopedStoredValue('wechat_timeline', parentScopeId)
                 ]);
-                const storedClassicMemories = Array.isArray(sourceClassicMemories) ? sourceClassicMemories : [];
                 let sourceChatHistory = loadedChatHistory;
-                let branchClassicMemories = storedClassicMemories;
                 let forkTurn = null;
                 let sourceIndex = null;
                 if (forkFromMessage) {
@@ -301,7 +288,6 @@
                     }
                     sourceChatHistory = loadedChatHistory.slice(0, sourceIndex + 1);
                     forkTurn = __s.buildConversationTurnSnapshot(sourceChatHistory, { includeSystem: false }).turns.length;
-                    branchClassicMemories = __s.trimClassicMemoriesToTurn(storedClassicMemories, forkTurn);
                 }
                 const floorCount = __s.getPostprocessedChatMessages(sourceChatHistory, { includeSystem: false }).length;
                 const wordCount = getConversationBodyLength(sourceChatHistory);
@@ -316,7 +302,6 @@
                 }
 
                 await setScopedStoredValue('chat', branchScopeId, cloneForStorage(sourceChatHistory), { clone: false });
-                await setScopedStoredValue('classic_memories', branchScopeId, cloneForStorage(branchClassicMemories), { clone: false });
                 await setScopedStoredValue('wechat_timeline', branchScopeId, resources.timeline, { clone: false });
 
                 __s.getUiTemplatesForRuntime(char).forEach(template => {
@@ -352,7 +337,6 @@
                 __s.activeStoryBranchId.value = branchId;
                 await Promise.all([
                     saveStoryBranchesForCharacter(char),
-                    __s.saveMemorySettingsNow(),
                     setStoredValue('global_ui_templates', __s.globalUiTemplates.value),
                     __s.saveCharactersNow()
                 ]);
@@ -360,8 +344,6 @@
                 __s._isApplyingCharacterScopedData = true;
                 __s.resetChatRenderWindow();
                 __s.chatHistory.value = sourceChatHistory;
-                __s.classicMemories.value = prepareClassicMemoriesForRuntime(branchClassicMemories);
-                __s._classicMemoriesLoaded = true;
                 clearStoryBranchTransientContext();
                 __s.finishApplyingCharacterScopedData();
                 __s.selectedStoryBranchId.value = branchId;
@@ -372,18 +354,15 @@
                     __s.storyBranches.value = __s.storyBranches.value.filter(branch => branch.id !== createdBranch.branchId);
                     __s.activeStoryBranchId.value = previousState.activeId;
                     __s.chatHistory.value = previousState.chatHistory;
-                    __s.classicMemories.value = previousState.classicMemories;
                     __s.getUiTemplatesForRuntime(char).forEach(template => {
                         if (template.runtimeByCharacter) delete template.runtimeByCharacter[createdBranch.branchScopeId];
                     });
                     __s.loadGlobalUiTemplateRuntimeForCharacter(char);
                     await Promise.allSettled([
                         deleteScopedStoredValue('chat', createdBranch.branchScopeId),
-                        deleteScopedStoredValue('classic_memories', createdBranch.branchScopeId),
                         deleteScopedStoredValue('wechat_timeline', createdBranch.branchScopeId),
                         window.RPHubBranchChat.cleanupForkResources(createdBranch.branchScopeId, window.RPHubStorage),
                         saveStoryBranchesForCharacter(char),
-                        __s.saveMemorySettingsNow(),
                         setStoredValue('global_ui_templates', __s.globalUiTemplates.value),
                         __s.saveCharactersNow()
                     ]);
@@ -407,17 +386,12 @@
             try {
                 if (!await saveCurrentStoryBranchState()) return;
                 const targetScopeId = __s.getStoryBranchScopeId(char.uuid, branchId);
-                const [loadedChatHistory, savedClassicMemories] = await Promise.all([
-                    loadStoredChatHistory(char, null, targetScopeId),
-                    getScopedStoredValue('classic_memories', targetScopeId)
-                ]);
+                const loadedChatHistory = await loadStoredChatHistory(char, null, targetScopeId);
 
                 __s._isApplyingCharacterScopedData = true;
                 __s.activeStoryBranchId.value = branchId;
                 __s.resetChatRenderWindow();
                 __s.chatHistory.value = loadedChatHistory;
-                __s.classicMemories.value = prepareClassicMemoriesForRuntime(savedClassicMemories);
-                __s._classicMemoriesLoaded = true;
                 __s.loadGlobalUiTemplateRuntimeForCharacter(char);
                 clearStoryBranchTransientContext();
                 updateCurrentStoryBranchSummary();
@@ -449,31 +423,6 @@
             __s.showStoryBranchModal.value = true;
         };
         __s.openStoryBranchModal = openStoryBranchModal;
-        const readCharacterMemories = async (characterId, errorContext = '') => {
-            let summaryMemories = [];
-            let summaryLoaded = false;
-            try {
-                const savedMemories = await getScopedStoredValue('classic_memories', characterId);
-                summaryMemories = prepareClassicMemoriesForRuntime(savedMemories);
-                summaryLoaded = true;
-            } catch (error) {
-                console.error(`Error loading classic memories${errorContext}:`, error);
-            }
-            return { summaryMemories, summaryLoaded };
-        };
-        __s.readCharacterMemories = readCharacterMemories;
-        const loadCharacterMemories = async (characterId, errorContext = '') => {
-            const loadEpoch = __s._characterSwitchEpoch;
-            __s._classicMemoriesLoaded = false;
-            const loaded = await readCharacterMemories(characterId, errorContext);
-            if (loadEpoch !== __s._characterSwitchEpoch || __s.getCurrentStoryBranchScopeId() !== characterId) {
-                return loaded;
-            }
-            __s.classicMemories.value = loaded.summaryMemories;
-            __s._classicMemoriesLoaded = loaded.summaryLoaded;
-            return loaded;
-        };
-        __s.loadCharacterMemories = loadCharacterMemories;
         const selectCharacter = async (index, isNewImport = false, { silent = false } = {}) => {
             if (__s.isConversationClearing?.value) return false;
             const char = __s.characters.value[index];
@@ -512,13 +461,11 @@
             if (!isLatestSwitch()) return;
             __s.abortUiTemplateUpdate();
             const previousCharacterIndex = __s.currentCharacterIndex.value;
-            __s.abortClassicBatchExtraction();
             if (previousCharacterIndex !== -1 && !await saveCurrentStoryBranchState(switchEpoch)) return;
             if (!isLatestSwitch()) return;
 
             let branchState;
             let loadedChatHistory;
-            let loadedMemories;
             try {
                 if (!char.uuid) {
                     char.uuid = generateUUID();
@@ -528,10 +475,7 @@
                 branchState = await readStoryBranchesForCharacter(char);
                 if (!isLatestSwitch()) return;
                 const storyScopeId = __s.getStoryBranchScopeId(char.uuid, branchState.activeBranchId);
-                [loadedChatHistory, loadedMemories] = await Promise.all([
-                    loadStoredChatHistory(char, index, storyScopeId),
-                    readCharacterMemories(storyScopeId)
-                ]);
+                loadedChatHistory = await loadStoredChatHistory(char, index, storyScopeId);
                 if (!isLatestSwitch()) return;
             } catch (error) {
                 if (!isLatestSwitch()) return;
@@ -550,8 +494,6 @@
                 __s.loadGlobalUiTemplateRuntimeForCharacter(char);
             }
             __s.chatHistory.value = loadedChatHistory;
-            __s.classicMemories.value = loadedMemories.summaryMemories;
-            __s._classicMemoriesLoaded = loadedMemories.summaryLoaded;
 
             // Load Character Specific Data
             __s.applyCharacterScopedResources(char);

@@ -22,7 +22,7 @@
 8. 卡牌后续就绪时，通过人物卡更新入口保存为新的世界副本。原世界的卡、历史和分支保留；新卡可在副本中启用原先未启用的 NPC。
 9. 新世界默认三月 18:30，自动采用苏祈雪卡的开场白。已有世界尚未开始 RP 时，首次打开也补入开场白；不会覆盖已有剧情或赋予全员旁白知识。
 10. 私聊和群聊都支持“连发模式”：发送只保存气泡，点击“让对方回复”统一处理。主动沉默也结清这批输入；网络错误保留失败回合供恢复。
-11. “世界记忆与上下文”默认自动逐轮总结，并提供补录按钮。每个人独立总结自己的观察，RP/微信共用；来源原文始终保留。总结模型沿用记忆设置，未选择时用聊天模型。
+11. “世界记忆与上下文”默认自动逐轮总结，并提供补录按钮。每个人独立总结自己的观察，RP/微信共用；来源原文始终保留。总结模型沿用当前聊天模型（旧单卡记忆设置已删除）。
 
 模型接口沿用应用设置中的聊天模型配置。没有额外常驻进程、后台世界时钟或关闭页面后的模型调用。已有单卡 RP、微信和媒体仍走原有模式。
 
@@ -78,7 +78,7 @@
 
 ```powershell
 # 重点旧模式基线及已修复的分支聊天：127/127
-node --test tools/refactor/test-branch-chat.cjs tools/refactor/test-player-agency.cjs tools/refactor/test-wechat-silence.cjs tools/refactor/test-wechat-time.cjs tools/refactor/test-history-retrieval.cjs tools/refactor/test-memory-recall.cjs tools/refactor/test-full-backup.cjs tools/refactor/test-conversation-clear.cjs
+node --test tools/refactor/test-branch-chat.cjs tools/refactor/test-player-agency.cjs tools/refactor/test-wechat-silence.cjs tools/refactor/test-wechat-time.cjs tools/refactor/test-history-retrieval.cjs tools/refactor/test-full-backup.cjs tools/refactor/test-conversation-clear.cjs
 
 # 世界纯逻辑专项：44/44
 node --test tools/refactor/test-world-events.cjs tools/refactor/test-world-store.cjs tools/refactor/test-actor-visibility.cjs tools/refactor/test-world-turns.cjs

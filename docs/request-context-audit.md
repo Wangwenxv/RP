@@ -67,20 +67,20 @@
 
 以本轮为例，02:00完成工作是玩家明确给出的世界事件；苏祈雪是否知道取决于她是否在场、收到消息或经其他渠道获知。旁白能叙述事件，不会自动向所有人物共享。若后来需要确认具体约定、消息原话或谁已经知情，现有 `tool_search_history/tool_read_history` 可以按需查原文，查不到保持未确认。工具已经通过原生 schema 和 system 说明提供；效果不依赖再写一遍工具名字。
 
-参见 [请求调试与原文检索](./history-retrieval-and-debug.md)。前情提要仍读保存的完整正文，逐轮记忆不会先把磁盘原文改短；增强召回已排除提要覆盖的旧总结。摘要协调不等于能恢复所有压缩细节，核实具体事实时优先看带来源的原记录。
+参见 [请求调试与原文检索](./history-retrieval-and-debug.md)。前情提要仍读保存的完整正文；旧逐轮记忆/向量召回已移除，未被提要覆盖的原文直接进入请求。摘要协调不等于能恢复所有压缩细节，核实具体事实时优先看带来源的原记录。
 
 建议真实模型对照检查玩家草稿、玩家明确发送、指定角色发送、分开后的事件是否被无渠道知晓、旧摘要与玩家更正冲突、未知约定是否检索。保持模型及参数一致，记录错误发送/代写/认知泄漏，再比较布局。单纯降低温度或让模型口头自检不能证明归属判断正确。
 
 ## 验证
 
 ```powershell
-node --test tools/refactor/test-player-agency.cjs tools/refactor/test-memory-recall.cjs
+node --test tools/refactor/test-player-agency.cjs tools/refactor/test-history-retrieval.cjs
 node tools/refactor/smoke-player-agency.cjs
 node tools/refactor/smoke-history-retrieval.cjs
 git diff --check
 ```
 
-27 项 Node 检查通过。玩家决定权浏览器检查通过，包括实际 RP 提要/原文不冒用姓名、真实苏祈雪卡与旧卡的姓名占位符、普通/COT/记忆/工具续写与三类微信归属。原文检索浏览器 19/19，通过 RP/微信实际请求的档案身份与内部字段隔离，页面无 JS 异常。修改的 6 个生产 JS 文件语法检查通过，git diff --check 通过；微信文件原有的 1 个 literal NUL 保留。
+27 项 Node 检查通过。玩家决定权浏览器检查通过，包括实际 RP 提要/原文不冒用姓名、真实苏祈雪卡与旧卡的姓名占位符、普通/COT/工具续写与三类微信归属。原文检索浏览器 57/57，通过 RP/微信实际请求的档案身份与内部字段隔离，页面无 JS 异常。修改的 6 个生产 JS 文件语法检查通过，git diff --check 通过；微信文件原有的 1 个 literal NUL 保留。
 
 浏览器使用隔离 Edge/IndexedDB、假 API，不连接用户模型服务；检查验证组装和执行链路，没有测得真实模型幻觉率下降。
 

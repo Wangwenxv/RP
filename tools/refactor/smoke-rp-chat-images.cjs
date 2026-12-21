@@ -82,7 +82,6 @@ const hasViewer = body => body.tools?.some(tool => tool.function.name === 'tool_
             s.presets.value = [];
             s.worldInfo.value = [];
             s.activeTools.value.forEach(tool => { tool.enabled = false; });
-            s.memorySettings.enabled = false;
         });
         const input = page.locator('input[type=file][accept="image/*"][multiple]').first();
         await input.setInputFiles(files);

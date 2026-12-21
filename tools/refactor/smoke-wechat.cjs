@@ -502,24 +502,7 @@ const check = (name, ok, extra = '') => { results.push({ name, ok, extra }); con
   check('未勾选的预设不注入（防神化缺席）',
     !!presetCall && !presetCall.sysContent.includes('你只知道你知道的'));
   check('预设停用不影响微信勾选', !!presetCall && presetCall.sysContent.includes('【预设规则】'));
-  check('长期记忆未开启时不注入', !!presetCall && !presetCall.sysContent.includes('【长期记忆】'));
-
-  await page.evaluate(async () => {
-    const root = window.__APP_PROXY__;
-    root.memorySettings.enabled = true;
-    root.classicMemories.push({
-      id: 'mem-1', classicMemory: true, enabled: true,
-      turn: 5, turnStart: 3, turnEnd: 5,
-      summary: '你们第一次见面是在画室楼下，她借了你一把伞。'
-    });
-    root.wechatInput = '在吗';
-    await root.sendWechatMessage();
-    await new Promise(r => setTimeout(r, 500));
-  });
-  const memCall = [...captured].reverse().find(c => c.isWechat);
-  check('长期记忆注入微信 prompt', !!memCall && memCall.sysContent.includes('【长期记忆】'));
-  check('长期记忆带轮次标签与正文',
-    !!memCall && memCall.sysContent.includes('第 3–5 轮') && memCall.sysContent.includes('借了你一把伞'));
+  check('旧长期记忆不再注入微信 prompt', !!presetCall && !presetCall.sysContent.includes('【长期记忆】'));
 
   console.log('\n== 破限族：system 版与预注入轮次分流 ==');
   await page.evaluate(async () => {
@@ -548,8 +531,6 @@ const check = (name, ok, extra = '') => { results.push({ name, ok, extra }); con
   console.log('\n== RP ↔ 微信 交错：按时间顺序还原 ==');
   await page.evaluate(async () => {
     const root = window.__APP_PROXY__;
-    // 关掉记忆：这一段要验证「原始块按序全部保留」，开着记忆会被收敛掉
-    root.memorySettings.enabled = false;
     root.characters.push({
       name: '小C', description: '乐手', personality: '闷', first_mes: '……',
       avatar: 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==',
@@ -598,28 +579,6 @@ const check = (name, ok, extra = '') => { results.push({ name, ok, extra }); con
     && !interCall.contents[rpBlock1].includes('带了夜宵')
     && interCall.contents[rpBlock2].includes('带了夜宵'));
 
-  console.log('\n== 乙：记忆覆盖后只留最近一段 RP ==');
-  await page.evaluate(async () => {
-    const root = window.__APP_PROXY__;
-    root.memorySettings.enabled = true;
-    root.classicMemories.push({
-      id: 'mem-C', classicMemory: true, enabled: true,
-      turn: 1, turnStart: 1, turnEnd: 1, summary: '你们在排练室见过一面。'
-    });
-    root.wechatInput = '还在吗';
-    await root.sendWechatMessage();
-    await new Promise(r => setTimeout(r, 400));
-  });
-  const collapseCall = [...captured].reverse().find(c => c.isWechat);
-  const rpBlockCount = collapseCall
-    ? collapseCall.contents.filter(c => c.includes('【roleplay 剧情')).length
-    : -1;
-  check('记忆覆盖后只保留最近一段 RP', rpBlockCount === 1, 'rpBlocks=' + rpBlockCount);
-  check('收敛不影响微信消息本身',
-    !!collapseCall
-    && collapseCall.contents.some(c => c.includes('微信第一轮'))
-    && collapseCall.contents.some(c => c.includes('微信第二轮')));
-
   console.log('\n== A：相邻同角色气泡合并 ==');
   await page.evaluate(async () => {
     const root = window.__APP_PROXY__;
@@ -643,8 +602,6 @@ const check = (name, ok, extra = '') => { results.push({ name, ok, extra }); con
   console.log('\n== 剧情块：占位符解析 + 长文完整保留（不截断） ==');
   await page.evaluate(async () => {
     const root = window.__APP_PROXY__;
-    // 关记忆，避免剧情块被收敛掉
-    root.memorySettings.enabled = false;
     // 用户名设成 lin：{{user}}→lin 变短，旧实现按 200 字截断会把名字切成「l」
     root.user.name = 'lin';
     // 段一：短句占位符 → 应被 RP 正则管线解析成用户名
@@ -680,7 +637,6 @@ const check = (name, ok, extra = '') => { results.push({ name, ok, extra }); con
   console.log('\n== 编辑 RP 消息后，微信块同步更新（不再发旧文案） ==');
   await page.evaluate(async () => {
     const root = window.__APP_PROXY__;
-    root.memorySettings.enabled = false;
     // 用户名不能是 roleplay 子串（此前是 阿伟），否则正则「Auto Replace」会卡死浏览器
     root.user.name = 'lin';
     root.characters.push({
@@ -838,7 +794,6 @@ const check = (name, ok, extra = '') => { results.push({ name, ok, extra }); con
   console.log('\n== 微信1→RP1→微信2→RP2：两段微信都进 RP2 的背景 ==');
   await page.evaluate(async () => {
     const root = window.__APP_PROXY__;
-    root.memorySettings.enabled = false;
     // 独立角色，避免污染前面依赖精确计数的用例
     root.characters.push({
       name: '小G', description: '交错背景', personality: 'x', first_mes: '开场。',
@@ -884,7 +839,6 @@ const check = (name, ok, extra = '') => { results.push({ name, ok, extra }); con
   console.log('\n== 前情提要：手动压缩 + 两侧裁剪 + 去重 ==');
   await page.evaluate(async () => {
     const root = window.__APP_PROXY__;
-    root.memorySettings.enabled = false; // 先不掺记忆，单独验证提要
     root.user.name = 'lin';
     root.characters.push({
       name: '小R', description: '前情提要测试', personality: 'x', first_mes: '开场R。',
@@ -986,8 +940,6 @@ const check = (name, ok, extra = '') => { results.push({ name, ok, extra }); con
   const orderCallStart = captured.length;
   await page.evaluate(async () => {
     const root = window.__APP_PROXY__;
-    root.memorySettings.enabled = false;
-    root.memorySettings.classicModel = 'mock-model';
     root.user.name = 'lin';
     root.characters.push({
       name: '小I', description: '交错压缩', personality: 'x', first_mes: '开场I。',
@@ -1025,7 +977,6 @@ const check = (name, ok, extra = '') => { results.push({ name, ok, extra }); con
   // 未开微信的角色：即使工具是开着的，也不该进模型工具表（没有落点）
   const noWxTool = await page.evaluate(async () => {
     const root = window.__APP_PROXY__;
-    root.memorySettings.enabled = false;
     root.settings.apiUrl = 'https://mock.local/v1';
     root.settings.apiKey = 'k';
     root.settings.model = 'mock-model';

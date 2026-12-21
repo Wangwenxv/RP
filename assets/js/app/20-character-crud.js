@@ -33,6 +33,8 @@
                 uuid: generateUUID(),
                 createdAt: Date.now(),
                 uiTemplates: [],
+                // 扮演分工：默认由 AI 扮演主角色和 NPC，不替玩家做决定
+                agencyControls: { mainCharacter: true, user: false, npc: true },
                 // 微信子系统（缺省关闭）
                 wechatEnabled: false,
                 wechatPeerName: '',
@@ -65,6 +67,7 @@
                 .filter(script => script.scope !== 'global');
             const normalizedCharacterData = {
                 ...__s.editingCharacter.data,
+                agencyControls: window.RPHubBuiltinContent.prompts.normalizePlayerAgencyControls(__s.editingCharacter.data.agencyControls),
                 wechatEnabled: __s.editingCharacter.data.wechatEnabled === true,
                 wechatPeerName: String(__s.editingCharacter.data.wechatPeerName || '').trim(),
                 wechatRelation: String(__s.editingCharacter.data.wechatRelation || '').trim(),
@@ -178,7 +181,7 @@
                 list.push(template);
             }
             __s.showUiTemplateEditor.value = false;
-            __s.saveData({ saveMemories: false });
+            __s.saveData();
             __s.showToast('UI模板已保存', 'success');
         };
         __s.saveUiTemplate = saveUiTemplate;
@@ -285,7 +288,6 @@
         const finishCharacterDeletion = async () => {
             await Promise.all([
                 __s.saveCharactersNow(),
-                __s.saveMemorySettingsNow(),
                 setStoredValue('global_ui_templates', __s.globalUiTemplates.value),
                 __s.currentCharacterIndex.value >= 0
                     ? setStoredValue('last_active_char', __s.currentCharacterIndex.value)
@@ -310,7 +312,6 @@
             __s._characterSwitchEpoch++;
             __s.currentCharacterIndex.value = -1;
             __s.chatHistory.value = [];
-            __s.classicMemories.value = [];
             __s.storyBranches.value = [];
             __s.activeStoryBranchId.value = STORY_BRANCH_MAIN_ID;
             __s.selectedStoryBranchId.value = STORY_BRANCH_MAIN_ID;
@@ -318,7 +319,6 @@
             __s.storyRouteMapDragging.value = false;
             __s.suppressStoryRouteNodeClick = false;
             __s.showStoryBranchModal.value = false;
-            __s._classicMemoriesLoaded = false;
         };
         __s.clearCurrentCharacterData = clearCurrentCharacterData;
         const deleteCharacter = (index) => {

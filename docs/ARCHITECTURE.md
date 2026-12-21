@@ -31,7 +31,7 @@
 | 3.45 | `assets/js/wechat-document-search.js` | `RPHubWeChatSearch` | grep 式查询解析与跨块扫描打分、摘录生成（纯函数，无存储依赖） |
 | 3.46 | `assets/js/wechat-documents.js` | `RPHubWeChatDocuments` | 文本附件分块、编码检测、资源库读写、按字符定位；`search` 转调检索引擎 |
 | 3.5 | `assets/js/wechat-protocol.js` | `RPHubWeChatProtocol` | 微信分段/空回/图片意图协议与容错解析（见 §7） |
-| 4 | `assets/js/data-services.js` | `RPHubStorage` / `RPHubMemoryUtils` / `RPHubContextUtils` / `RPHubStoryBranches` / `RPHubUiTemplateUtils` | IndexedDB 存储层、记忆/向量工具、上下文组装、剧情分支、UI 模板工具 |
+| 4 | `assets/js/data-services.js` | `RPHubStorage` / `RPHubContextUtils` / `RPHubStoryBranches` / `RPHubUiTemplateUtils` | IndexedDB 存储层、上下文组装、剧情分支、UI 模板工具 |
 | 5 | `assets/js/runtime-services.js` | `RPHubMessageRenderer` / `RPHubComposables` | 消息渲染器、存储统计与 token 用量两个 composable |
 | 7 | `assets/js/ui-components.js` | `RPHubCustomSelect` / `RPHubLayoutComponents` / `RPHubComponents` | 全部弹窗/导航/卡片等 Vue 组件 |
 | 8 | `assets/js/app/*.js` | `RPHubAppSections.<模块名>` | **应用模块**（见 §3） |
@@ -87,9 +87,9 @@ index.html 与 app.js 的调用清单各加一行），return 里暴露模板需
 - IndexedDB 主库 `RPHubDB`（`data-services.js` 的 `initDB`），`getStoredValue/setStoredValue` 系列读写；
   兼容一个历史遗留库（见 `LEGACY_DB_NAME`）。
 - **角色作用域键**：`getScopedStoredValue / setScopedStoredValue`，按角色 uuid（+剧情分支 scope）隔离：
-  聊天记录、经典记忆、记忆设置、分支状态都按角色独立保存（见 `06-persistence.js` 与 `21-character-lifecycle.js`）。
+  聊天记录、微信时间线、前情提要、分支状态都按角色独立保存（见 `06-persistence.js` 与 `21-character-lifecycle.js`）。
 - 全局数据（角色列表、预设、正则、世界书、设置、用户人设）由 `saveData()` 统一落盘；
-  聊天与记忆有独立防抖保存（`scheduleChatHistorySave` 等）。
+  聊天与时间线有独立防抖保存（`scheduleChatHistorySave` 等）。
 - token 用量与存储统计由 `runtime-services.js` 的两个 composable 管理（`05-state-editing-export.js` 里接线）。
 
 ### 4.1 主 API 提供商
@@ -107,12 +107,12 @@ index.html 与 app.js 的调用清单各加一行），return 里暴露模板需
 1. `sendMessage()`（`12-methods-chat-send.js`）处理输入、图片附件，推入用户消息；
 2. `generateResponse()`（`15-generate.js`，650 行主管线）：
    - 组装上下文：角色卡 + 世界书（`resolveWorldInfoEntries`，`08-scoped-uitemplate.js`/`22-character-io.js`）
-     + 预设 + 记忆召回（`16-memory-extraction.js`）+ 历史（`postprocessChatHistory`）；
+     + 预设 + 前情提要/未覆盖原文（`26-recap.js`）+ 历史（`postprocessChatHistory`）；
    - 在文字组装后将本轮新图作为 `image_url` 附上，经 `requestChatCompletion`（`api-utils.js`）请求主模型。短描述回写到附件记录。历史图按需由 `tool_view_image` 加入续写；
    - 正则后处理（`10-methods-core.js` 的 `processRegex`）、UI 模板更新（`13-methods-message-ops.js`）、
      主动工具调用循环（`14/17/18-tools-*.js`）；
 3. 渲染：`createMessageRenderer`（`runtime-services.js`）+ `processMainContent`（`24-late-helpers.js`，流式截断未闭合 HTML）；
-4. 后台：经典记忆抽取/压缩/向量索引（`16-memory-extraction.js`）与批量巡逻（`19-memory-batch.js`）。
+4. 后台：仅剩前情提要自动压缩（`26-recap.js`，超过 Token 阈值时触发）与生图/媒体任务；旧逐轮记忆抽取、向量索引与补录巡逻已移除。
 
 ## 6. 视图与导航
 
@@ -121,7 +121,7 @@ index.html 与 app.js 的调用清单各加一行），return 里暴露模板需
 
 ## 7. 微信聊天子系统（已实现）
 
-单卡 RP 和微信共享角色记忆与剧情时间。本节说明接线与数据流，协议、限制和验证统一维护在 [微信实现交接](./wechat-and-RP.md)。
+单卡 RP 和微信共享角色、前情提要覆盖与剧情时间。本节说明接线与数据流，协议、限制和验证统一维护在 [微信实现交接](./wechat-and-RP.md)。
 
 ### 7.1 文件与挂点
 
@@ -164,7 +164,7 @@ index.html 与 app.js 的调用清单各加一行），return 里暴露模板需
   - **RP 预设白名单**（`WECHAT_PRESET_WHITELIST`：人格内核/禁止规则/防神化）——
     只带跨媒介的人格与行为约束；叙事格式类预设（文风/活人感/剧情面板/时间戳/第二人称/去User中心化）
     与 NSFW增强（要求「细腻缓慢推进」，与短气泡冲突）都是 RP 正文规则，一律不带；
-  - 关系/场景（`wechatRelation`/`wechatScene`）+ **RP 长期记忆**（`buildWechatMemory`）；
+  - 关系/场景（`wechatRelation`/`wechatScene`）+ **前情提要/未压缩原文**（`26-recap.js` 统一时间线）；
   - 微信协议 + 跨场景提示。
   历史按时间线顺序还原：每段连续 RP 合并成**一条**「剧情背景」块（`buildWechatRpBlock`）插在原时间位置，
   正文先处理占位符和 RP 正则，再按微信背景窗口保留近期记录。相邻同角色微信气泡合并为一条上下文消息。窗口与提要覆盖见 [微信实现交接 §6.3](./wechat-and-RP.md#63-时间线与-rp)。
@@ -193,7 +193,7 @@ index.html 与 app.js 的调用清单各加一行），return 里暴露模板需
 
 ### 8.1 统一时间线切点
 
-- 「RP 聊天 → 快捷面板 → 压缩上下文」设置保留最近几轮对话（RP 与微信合计，默认 4）。连续的 RP 或微信仍组成各自的段，切点按整体时间顺序划分。RP 一轮包含玩家输入与 AI 回复，微信按连发、回复及处理完的空回识别轮次。若切点跨过一轮 RP，整个 RP 轮次及其中穿插的微信一起留在保留范围内。
+- 「RP 聊天 → 快捷面板 → 压缩上下文」设置保留最近轮数（RP + 对应微信，默认 1，旧默认 4 会在载入时按版本迁移为 1）。**一次 RP 轮次与紧随其后的那次微信往来合并为同一轮**（连续的微信连发+回复或一次空回算一次往来）：`rp1/wx1/rp2/wx2` 保留 1 轮时压缩为 `zip1(覆盖 rp1+wx1) / rp2 / wx2`，继续对话后再压缩得到 `zip1 / zip2(覆盖 rp2+wx2) / rp3 / wx3`。切点始终落在整轮之前，不会把 RP 或微信单独切出去。填 0 压缩全部符合条件的记录。
 - 手动和自动压缩都只处理最后保留段末尾至新切点之间的原文，生成独立的一段提要。自动压缩在 RP 回复成功且超过输入 Token 阈值时尝试，默认阈值为 0（关闭），缓存命中计入输入。手动和自动共用压缩模型，默认跟随当前聊天模型。详见 [模型请求调试与压缩](./history-retrieval-and-debug.md#1-使用入口)。
 - 素材以 `wechat_timeline` 的 RP 镜像排序，以 `chatHistory` 供给 RP 正文。压缩前载入对应分支的时间线并对齐镜像。
 - 每段前情提要内部按剧情日写日期、线索和详尽正文。同一天处于多个压缩段时分别记在各段。明确的 RP 场景日期和微信剧情发送时间作为日期依据。详见 [压缩素材与输出](./history-retrieval-and-debug.md#2-每层总结究竟读什么)。
@@ -201,7 +201,7 @@ index.html 与 app.js 的调用清单各加一行），return 里暴露模板需
 
 ### 8.2 注入与去重
 
-`storyRecap` 顶层的 `coversThroughTurn` 与 `coversWechatCount` 取最后保留段的末尾。RP 与微信请求共用一份分段上下文计划，将每段提要放在它覆盖的第一条记录的位置，其余原文保持时间线顺序。对未覆盖原文停用逐轮记忆替换、增强召回以及微信侧默认历史限制。逐轮记忆继续独立保存。
+`storyRecap` 顶层的 `coversThroughTurn` 与 `coversWechatCount` 取最后保留段的末尾。RP 与微信请求共用一份分段上下文计划，将每段提要放在它覆盖的第一条记录的位置，其余原文保持时间线顺序。微信侧默认历史限制在提要覆盖模式下让位给用户选定的保留范围；未覆盖原文按时间线保留，并可通过原文检索工具按需读取。旧逐轮记忆、向量召回与二次压缩已整体移除。
 
 ### 8.3 存储与联动
 

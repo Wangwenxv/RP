@@ -15,9 +15,9 @@ function assertAgency(request, player = '测试玩家') {
   const systems = request.messages.filter(message => message.role === 'system').map(message => message.content).join('\n');
   assert.equal((systems.match(/<player_agency>/g) || []).length, 1);
   assert.match(systems, new RegExp(`玩家是「${player}」`));
-  for (const clause of ['明确一步不授权', '不等于已决定、已执行或已到达', '玩家的拒绝、犹豫、沉默',
-    '外力造成的客观影响不等于玩家自愿配合', '当前玩家的明确更正', '明确要求代写、托管', '不能补写玩家走进去并答应留下',
-    '姓名：消息', '没有每轮必须完成的字数', '不得为满足这些要求代玩家', '不是本轮双方必须执行的脚本']) {
+  for (const clause of ['明确做了一步，不代表授权你继续完成下一步', '不等于已经决定、执行或到达', '玩家的拒绝、犹豫、沉默、未回应',
+    '只在明确授权的范围和期限内代写', '不能补写玩家走进去并答应留下',
+    '姓名：消息', '没有每轮必须完成的字数', '不要为满足这些要求越过上面的扮演分工', '不是本轮必须执行的脚本']) {
     assert.ok(systems.includes(clause), clause);
   }
   if (!request.model.startsWith('wx-')) {
@@ -111,11 +111,9 @@ function assertAgency(request, player = '测试玩家') {
       s.user.name = '测试玩家';
       Object.assign(s.settings, { apiUrl: 'https://mock.local/v1', apiKey: 'fixture', stream: false,
         uiTemplateEnabled: false, activeToolsEnabled: false });
-      s.worldInfo.value = []; s.presets.value = []; s.memorySettings.enabled = false;
-      // 本测试只验证主请求；逐轮/二次压缩实际请求另有离线回归，不启动后台巡检。
-      s.startAutomaticMemoryPatrol = async () => {};
+      s.worldInfo.value = []; s.presets.value = [];
     });
-    for (const model of ['rp-base', 'rp-cot', 'gemini-reply-tool', 'rp-classic', 'rp-enhanced', 'rp-recap', 'rp-tools']) {
+    for (const model of ['rp-base', 'rp-cot', 'gemini-reply-tool', 'rp-recap', 'rp-tools']) {
       await page.evaluate(async model => {
         const s = window.__AGENCY_SCOPE__, builtin = window.RPHubBuiltinPresets;
         s.settings.model = model; s.settings.preventTruncation = model === 'gemini-reply-tool';
@@ -123,17 +121,11 @@ function assertAgency(request, player = '测试玩家') {
         s.activeTools.value.forEach(tool => { tool.enabled = model === 'rp-tools' && tool.type === 'random_number'; });
         const cotOn = model === 'rp-cot' || model === 'gemini-reply-tool';
         s.presets.value = cotOn ? [{ name: 'COT', enabled: true, role: 'system', content: builtin.buildCotPresetContent({
-          memoryEnabled: false, uiTemplateAnalysisEnabled: false }) }] : [];
-        Object.assign(s.memorySettings, { enabled: /rp-(classic|enhanced)/.test(model), mode: model === 'rp-enhanced' ? 'enhanced' : 'classic',
-          summaryKeepFloors: 0, embeddingModel: 'vector-fixture', classicModel: 'summary-fixture' });
+          uiTemplateAnalysisEnabled: false }) }] : [];
         s.chatHistory.value = [{ id: 'u1', role: 'user', content: '我想去图书馆，但还没决定' },
           { id: 'a1', role: 'assistant', content: '<cot>STALE_PLAYER_DECISION：玩家接下来会自动发微信</cot>旧AI叙述：测试玩家已经出门',
             reasoning: 'STALE_NATIVE_PLAYER_DECISION：玩家准备离开' },
           { id: 'u2', role: 'user', content: '我没有出门，仍在房间。请继续写你的角色。' }];
-        s.classicMemories.value = [{ id: 'm1', turn: 1, summary: '旧摘要：测试玩家想去图书馆，是否出门未确认',
-          sourceUserText: '我想去图书馆，但还没决定', sourceUserIds: ['u1'], sourceAssistantIds: ['a1'],
-          classicMemory: true, enabled: true, embeddingModel: 'vector-fixture', embeddingApiUrl: s.settings.apiUrl,
-          ...window.RPHubMemoryUtils.quantizeEmbeddingForStorage([1, 0]) }];
         s.replaceStoryRecap(model === 'rp-recap' ? { text: '历史摘要：测试玩家考虑出门，尚未决定',
           coversThroughTurn: 1, coversWechatCount: 0, keepRPTurns: 1, keepWechatCount: 0 } : null);
         await Vue.nextTick(); // 配置变更守卫先完成；模拟用户改完设置后再发消息。
@@ -158,12 +150,6 @@ function assertAgency(request, player = '测试玩家') {
         assert.ok(matching[0].tools.some(tool => tool.function.name === 'output_reply'));
         assert.ok(!matching[0].messages[0].content.includes('<thinking_protocol>'));
       }
-      if (model === 'rp-classic') assert.ok(matching[0].messages.some(message => String(message.content).includes('旧摘要：')));
-      if (model === 'rp-enhanced') {
-        assert.ok(matching[0].messages.some(message => String(message.content).includes('旧摘要：测试玩家想去图书馆，是否出门未确认')));
-        assert.ok(!matching[0].messages.some(message => String(message.content).includes('<enhanced_memory_recall>')), '已在上下文的同一总结不重复召回');
-        assert.equal(await page.evaluate(() => window.__AGENCY_SCOPE__.memoryRecallState.value.status), 'ready');
-      }
       if (model === 'rp-recap') {
         const archives = matching[0].messages.filter(message => /【前情提要｜|【最近 RP 原文｜/.test(message.content));
         assert.equal(archives.length, 2);
@@ -182,7 +168,7 @@ function assertAgency(request, player = '测试玩家') {
       await page.evaluate(async model => {
         const s = window.__AGENCY_SCOPE__, builtin = window.RPHubBuiltinPresets, style = builtin.managedPresets.writingStyle;
         s.settings.model = model; s.settings.preventTruncation = false; s.settings.activeToolsEnabled = false;
-        s.memorySettings.enabled = false; s.replaceStoryRecap(null); s.activeTools.value.forEach(tool => { tool.enabled = false; });
+        s.replaceStoryRecap(null); s.activeTools.value.forEach(tool => { tool.enabled = false; });
         s.currentCharacter.value.first_mes = ''; s.currentCharacter.value.personality = `PERSONALITY_UNCHANGED\n${style.content}`;
         s.worldInfo.value = ['a', 'b'].map(id => ({ id, comment: `世界条目${id}`, content: 'WORLD_ENTRY_UNCHANGED',
           constant: true, enabled: true, position: 'before_char', order: 0 }));
@@ -218,7 +204,7 @@ function assertAgency(request, player = '测试玩家') {
       }), true, '不改写保存的角色内核和预设，包括Gemini nonce');
       console.log(`PASS ${model}：system去重，44字玩家输入独立，personality/世界书/固定示例完整保留`);
     }
-    const card = JSON.parse(fs.readFileSync(path.join(ROOT, 'card/suqixue/苏祈雪.json'), 'utf8'));
+    const card = JSON.parse(fs.readFileSync(path.join(ROOT, 'card/suqixue/苏祈雪v4.json'), 'utf8'));
     for (const legacy of [false, true]) {
       await page.evaluate(async ({ card, legacy }) => {
         const s = window.__AGENCY_SCOPE__, parsed = window.RPHubCardUtils.parseImportedCharacterCard(card);
@@ -231,8 +217,8 @@ function assertAgency(request, player = '测试玩家') {
         Object.assign(s.currentCharacter.value, parsed); s.worldInfo.value = parsed.worldInfoEntries;
         s.user.name = '陈璃'; s.settings.model = legacy ? 'deepseek-suqixue-legacy' : 'deepseek-suqixue';
         s.settings.activeToolsEnabled = false; s.settings.preventTruncation = false;
-        s.activeTools.value.forEach(tool => { tool.enabled = false; }); s.memorySettings.enabled = false;
-        s.storyRecap.value = null; s.classicMemories.value = [];
+        s.activeTools.value.forEach(tool => { tool.enabled = false; });
+        s.storyRecap.value = null;
         const builtin = window.RPHubBuiltinPresets;
         s.presets.value = Object.values(builtin.managedPresets).filter(preset => ['防抢话', '文风（抗八股）', '活人感', '去User中心化'].includes(preset.name))
           .map(preset => ({ ...preset, enabled: true }));
@@ -244,7 +230,7 @@ function assertAgency(request, player = '测试玩家') {
       const request = matching[0]; assertAgency(request, '陈璃');
       const prompt = request.messages.map(message => message.content).join('\n');
       assert.ok(!prompt.includes('正文最少700字。'));
-      assert.match(prompt, /玩家是「陈璃」，AI扮演「苏祈雪」/);
+      assert.match(prompt, /玩家是「陈璃」。你扮演角色卡里的「苏祈雪」/);
       assert.match(prompt, /不得输出以「陈璃」为发送者的新微信/);
       assert.match(prompt, /【角色卡资料｜人物：苏祈雪】/);
       assert.doesNotMatch(prompt, /\{\{\s*(?:user|char)\s*\}\}/i, '真实请求的双方姓名占位符已解析');
@@ -270,10 +256,10 @@ function assertAgency(request, player = '测试玩家') {
         const s = window.__AGENCY_SCOPE__, builtin = window.RPHubBuiltinPresets;
         s.settings.model = 'qwen3.7-plus'; s.settings.temperature = 1; s.settings.preventTruncation = false;
         s.settings.activeToolsEnabled = false; s.activeTools.value.forEach(tool => { tool.enabled = false; });
-        s.memorySettings.enabled = false; s.classicMemories.value = []; s.replaceStoryRecap(null); s.replaceWechatTimeline([]);
+        s.replaceStoryRecap(null); s.replaceWechatTimeline([]);
         s.currentCharacter.value.first_mes = '';
         s.presets.value = [{ name: '去User中心化', role: 'system', enabled: true, content: '【旧版预设】允许其他NPC独立生活，不将玩家固定为中心。' },
-          { name: 'COT', role: 'system', enabled: cotEnabled, content: builtin.buildCotPresetContent({ memoryEnabled: false, uiTemplateAnalysisEnabled: false }) }];
+          { name: 'COT', role: 'system', enabled: cotEnabled, content: builtin.buildCotPresetContent({ uiTemplateAnalysisEnabled: false }) }];
         s.chatHistory.value = [{ id: 'rp-past-quote', role: 'assistant', content: '苏祈雪在食堂当面说：“明晚再说。”随后和室友离开。' },
           { id: 'qwen-world-line-user', role: 'user', name: '陈璃', content: input }];
         await Vue.nextTick();
@@ -350,7 +336,7 @@ function assertAgency(request, player = '测试玩家') {
         const s = window.__AGENCY_SCOPE__; s.settings.model = model;
         s.settings.activeToolsEnabled = true; s.currentCharacter.value.wechatEnabled = true;
         s.activeTools.value.forEach(tool => { tool.enabled = tool.type === 'wechat_message'; });
-        s.replaceStoryRecap(null); s.memorySettings.enabled = false;
+        s.replaceStoryRecap(null);
         s.chatHistory.value.push({ id: model, role: 'user', name: '陈璃', content: input });
         await Vue.nextTick(); await s.generateResponse();
       }, { model, input });
@@ -375,12 +361,12 @@ function assertAgency(request, player = '测试玩家') {
     await page.evaluate(async () => {
       const s = window.__AGENCY_SCOPE__; s.settings.model = 'wx-base'; s.settings.preventTruncation = false;
       s.user.name = '测试玩家';
-      s.presets.value = []; s.memorySettings.enabled = true;
+      s.presets.value = [];
       s.storyRecap.value = null; s.wechatInput.value = '我不想出门，刚才也没答应。';
       await s.sendWechatMessage();
     });
     const wx = requests.find(request => request.model === 'wx-base'); assert.ok(wx); assertAgency(wx);
-    assert.match(wx.messages[0].content, /微信中的“你”指AI角色/);
+    assert.match(wx.messages.map(message => String(message.content)).join('\n'), /微信中的“你”指「苏祈雪」，“对方”是「测试玩家」/);
     assert.ok(wx.messages.some(message => String(message.content).includes('我不想出门，刚才也没答应。')));
     assert.equal(await page.evaluate(() => window.__AGENCY_SCOPE__.wechatTimeline.value.at(-1).content), '你慢慢考虑。');
     console.log('PASS 微信未选预设仍注入玩家边界，并保留原消息及回复协议');

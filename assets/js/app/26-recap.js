@@ -291,26 +291,49 @@
             const resolveIndex = __s.createRpMirrorIndexLookup?.() || (item => item.rpIndex);
             let nextRp = 0;
             let wxSeen = 0;
+            let roundSeq = 0;
+            const rpRoundByTurn = new Map();
+            let pendingRpRound = null;
+            const nextRound = () => `round:${++roundSeq}`;
+            const pushRp = (entry) => {
+                let round = entry.turn != null ? rpRoundByTurn.get(entry.turn) : null;
+                if (!round) {
+                    round = nextRound();
+                    if (entry.turn != null) rpRoundByTurn.set(entry.turn, round);
+                    pendingRpRound = round;
+                }
+                entries.push({ ...entry, round });
+            };
             for (const item of __s.wechatTimeline?.value || []) {
                 if (item.channel === 'rp') {
                     const index = resolveIndex(item);
-                    while (nextRp < rpEntries.length && rpEntries[nextRp].index <= index) entries.push(rpEntries[nextRp++]);
+                    while (nextRp < rpEntries.length && rpEntries[nextRp].index <= index) pushRp(rpEntries[nextRp++]);
                     continue;
                 }
                 if (item.channel !== 'wechat' || item.role === 'system') continue;
                 const prev = entries.at(-1);
-                const sameRound = prev?.item && prev.item.replyDecision !== 'silent'
-                    && !(item.role === 'user' && prev.item.role === 'assistant');
+                const prevItem = prev?.item;
+                // 同一次微信往来（连续发送 + 回复，或一次空回）算一段。
+                const sameExchange = prevItem && prevItem.replyDecision !== 'silent'
+                    && !(item.role === 'user' && prevItem.role === 'assistant');
                 wxSeen++;
-                entries.push({ item, wxSeen, round: sameRound ? prev.round : `wechat:${wxSeen}` });
+                let round;
+                if (sameExchange) round = prev.round;
+                else if (pendingRpRound) {
+                    // 一次 RP 与紧随其后的那次微信往来合并为同一轮，避免保留轮数把 RP 或微信单独切出去。
+                    round = pendingRpRound;
+                    pendingRpRound = null;
+                } else round = nextRound();
+                entries.push({ item, wxSeen, round });
             }
-            return entries.concat(rpEntries.slice(nextRp));
+            while (nextRp < rpEntries.length) pushRp(rpEntries[nextRp++]);
+            return entries;
         };
         __s.getStoryHistoryTimeline = () => buildRecapTimeline(true);
 
         const computeRecapCoverage = (timeline = buildRecapTimeline()) => {
             const setting = __s.settings.storyRecapKeepTurns;
-            const keep = Number.isSafeInteger(setting) && setting >= 0 ? setting : 4;
+            const keep = Number.isSafeInteger(setting) && setting >= 0 ? setting : 1;
             const rounds = new Map();
             timeline.forEach(({ round }, index) => {
                 const range = rounds.get(round);

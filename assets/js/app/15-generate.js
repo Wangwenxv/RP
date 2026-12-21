@@ -118,9 +118,17 @@
             } = resolveWorldInfoEntries(__s.worldInfo.value, postprocessedChatHistory, __s.worldInfoSettings);
 
             // Construct Prompt Parts
+            const agencyControls = BUILTIN_PROMPTS.normalizePlayerAgencyControls(__s.currentCharacter.value?.agencyControls);
+            // 允许替玩家补写时，内置防抢话与相关预设里的相反限制会让模型摇摆，这里只在该模式下软化冲突句。
+            const softenUserAgencyPreset = (text) => String(text || '')
+                .replace('{{user}} 未说出的台词、行动、决定和心理保持空白；不替 {{user}} 抢话，也不因为镜头转向其他角色就补写其反应。', '镜头转向其他角色时，仍保持世界与各人物自己的事务；玩家角色可以由你按剧情补写。')
+                .replace('自主推进只授权其他角色和环境，不授权新增 {{user}} 的决定、移动或自愿行为；人物可以不等 {{user}} 而自己离开，但不能因此写成 {{user}} 跟随离开。', '其他角色和环境照常自主推进；需要时也可以按剧情补写 {{user}} 的回应。')
+                .replace('未给出的台词、决定、动作和心理保持空白。', '');
             const enabledPresets = __s.presets.value
                 .map(__s.normalizePreset)
-                .filter(p => __s.isPresetEnabled(p) && p.content.trim());
+                .filter(p => __s.isPresetEnabled(p) && p.content.trim())
+                .filter(p => !(agencyControls.user && p.name === BUILTIN_PRESETS.antiRobbery.name))
+                .map(p => agencyControls.user ? { ...p, content: softenUserAgencyPreset(p.content) } : p);
             // 只在发送副本中合并完全相同的系统预设，不触碰人物资料、世界书或历史示例。
             const uniquePresetContents = (presets) => {
                 const seen = new Set();
@@ -267,7 +275,6 @@
                 : null;
             const openingThinking = cotPresets.length > 0
                 ? __s.wrapAnalysis(retainedThinkingTag, BUILTIN_PROMPTS.buildOpeningAnalysisContent({
-                    memoryEnabled: __s.memorySettings.enabled,
                     uiTemplateEnabled: __s.isUiTemplateAnalysisEnabled(),
                     characterName: __s.currentCharacter.value.name
                 }))
@@ -292,89 +299,14 @@
                 ...message,
                 _contextFloor: index + 1
             }));
-            const suppressedUiTemplateCorrectionIndexes = new Set();
 
-            // 前情提要（上下文压缩）：被覆盖的老轮次从上下文剔除——它们的原文和对应的
-            // per-turn 记忆一起消失，改由提要代表（避免「弄没」也避免「多一份」）。
+            // 前情提要（上下文压缩）：被覆盖的老轮次从上下文剔除，改由提要代表。
             const recapCoverage = segmentedRecap ? null : __s.recapCoverageRange?.();
-            const preserveRecapTail = __s.storyRecap?.value?.timelineCut === true;
             if (recapCoverage && recapCoverage.rpMaxIndex >= 0) {
                 chatHistoryForContext = chatHistoryForContext.filter((message) =>
                     !(Array.isArray(message._sourceIndexes)
                         && message._sourceIndexes.length > 0
                         && message._sourceIndexes.every(index => index <= recapCoverage.rpMaxIndex)));
-            }
-
-            if (!preserveRecapTail && __s.memorySettings.enabled
-                && __s.classicMemories.value.length > 0) {
-                const candidateCount = Math.max(0, chatHistoryForContext.length - __s.memorySettings.summaryKeepFloors);
-                if (candidateCount > 0) {
-                    const lookup = __s.buildClassicMemoryLookup();
-                    const contextSnapshot = __s.buildConversationTurnSnapshot(chatHistoryForContext, { alreadyPostprocessed: true });
-                    const secondaryGroups = new Map();
-                    contextSnapshot.turns.forEach(turnInfo => {
-                        const assistantIndex = turnInfo.messageIndexes[1];
-                        if (assistantIndex >= candidateCount) return;
-                        const secondaryMemory = __s.findSecondaryClassicMemoryForTurn(turnInfo, lookup);
-                        if (secondaryMemory) {
-                            if (!secondaryGroups.has(secondaryMemory.id)) {
-                                secondaryGroups.set(secondaryMemory.id, { memory: secondaryMemory, turns: [] });
-                            }
-                            secondaryGroups.get(secondaryMemory.id).turns.push(turnInfo);
-                        }
-                    });
-
-                    const secondaryTurnSet = new Set();
-                    const removableIndices = new Set();
-                    secondaryGroups.forEach(({ memory, turns }) => {
-                        const orderedTurns = [...turns].sort((a, b) => a.turn - b.turn);
-                        const retainedIndexes = orderedTurns[orderedTurns.length - 1]?.messageIndexes || [];
-                        const retainedUserIndex = retainedIndexes[0];
-                        const retainedAssistantIndex = retainedIndexes[1];
-                        if (!Number.isFinite(retainedUserIndex) || !Number.isFinite(retainedAssistantIndex)) return;
-                        orderedTurns.forEach(turnInfo => {
-                            secondaryTurnSet.add(turnInfo.turn);
-                            turnInfo.messageIndexes.forEach(messageIndex => {
-                                if (messageIndex !== retainedUserIndex && messageIndex !== retainedAssistantIndex) {
-                                    removableIndices.add(messageIndex);
-                                }
-                            });
-                        });
-                        chatHistoryForContext[retainedUserIndex] = {
-                            ...chatHistoryForContext[retainedUserIndex],
-                            content: __s.getClassicSecondaryMemoryMarker(memory),
-                            _sourceIndexes: [],
-                            _preventContextMerge: true,
-                            _suppressUiTemplateCorrection: true
-                        };
-                        chatHistoryForContext[retainedAssistantIndex] = {
-                            ...chatHistoryForContext[retainedAssistantIndex],
-                            content: memory.summary,
-                            _sourceIndexes: []
-                        };
-                    });
-
-                    contextSnapshot.turns.forEach(turnInfo => {
-                        if (secondaryTurnSet.has(turnInfo.turn)) return;
-                        const assistantIndex = turnInfo.messageIndexes[1];
-                        if (assistantIndex >= candidateCount) return;
-                        const memory = __s.findClassicMemoryForTurn(turnInfo, lookup);
-                        if (!memory?.summary) return;
-                        suppressedUiTemplateCorrectionIndexes.add(turnInfo.messageIndexes[0]);
-                        chatHistoryForContext[turnInfo.messageIndexes[0]] = {
-                            ...chatHistoryForContext[turnInfo.messageIndexes[0]],
-                            _suppressUiTemplateCorrection: true
-                        };
-                        chatHistoryForContext[assistantIndex] = {
-                            ...chatHistoryForContext[assistantIndex],
-                            content: memory.summary,
-                            _sourceIndexes: []
-                        };
-                    });
-                    if (removableIndices.size > 0) {
-                        chatHistoryForContext = chatHistoryForContext.filter((_, index) => !removableIndices.has(index));
-                    }
-                }
             }
 
             // 前情提要插在未覆盖的聊天记录之前。
@@ -387,8 +319,7 @@
             messages = messages.concat(chatHistoryForContext
                 .map((m, messageIndex) => {
                     const sourceIndexes = Array.isArray(m._sourceIndexes) ? m._sourceIndexes : [];
-                    const suppressUiTemplateCorrection = m._suppressUiTemplateCorrection === true
-                        || suppressedUiTemplateCorrectionIndexes.has(messageIndex);
+                    const suppressUiTemplateCorrection = m._suppressUiTemplateCorrection === true;
                     const sourceMessages = sourceIndexes.length > 0
                         ? sourceIndexes.map(sourceIndex => __s.chatHistory.value[sourceIndex]).filter(source => source && source.role === m.role)
                         : [m];
@@ -542,11 +473,6 @@
             };
 
             try {
-                // 召回与主请求共用取消处理，避免停止时遗漏状态和计时器的清理。
-                if (!preserveRecapTail && __s.memorySettings.enabled && __s.memorySettings.mode === __s.MEMORY_MODE_ENHANCED) {
-                    const recalled = await __s.selectEnhancedMemories(requestSignal);
-                    messages = appendEnhancedMemoryRecall(messages, recalled);
-                }
                 if (requestSignal.aborted) throw __s.createAbortReason();
 
                 // 必须在正则、角色合并和记忆处理之后追加，保留 tool_call_id 及服务端签名。
@@ -580,11 +506,13 @@
                     userName: __s.user.name,
                     characterName: __s.currentCharacter.value.name,
                     currentPlayerContent: __s.chatHistory.value.findLast(message => message.role === 'user')?.content || '',
-                    wechatToolNames: requestTools.filter(__s.isWechatActiveTool).map(tool => tool.callName)
+                    wechatToolNames: requestTools.filter(__s.isWechatActiveTool).map(tool => tool.callName),
+                    agencyControls
                 });
                 messages = BUILTIN_PROMPTS.appendRpTurnTaskPrompt(messages, {
                     userName: __s.user.name,
-                    characterName: __s.currentCharacter.value.name
+                    characterName: __s.currentCharacter.value.name,
+                    agencyControls
                 });
                 const contextViewerState = buildContextViewerState({
                     messages,
@@ -789,19 +717,13 @@
                 const activeWechatTurnEnded = !activeToolContinued && __s.pendingActiveWechatMessages.length > 0;
                 const needsPostGenerationTurns = !wasCancelled && !generationFailed
                     && (!toolResponse || activeWechatTurnEnded)
-                    && ((__s.settings.uiTemplateEnabled && generatedAssistantMessageId)
-                        || __s.memorySettings.enabled);
+                    && (__s.settings.uiTemplateEnabled && generatedAssistantMessageId);
                 const hasCompletedTurns = !activeToolContinued && needsPostGenerationTurns && __s.buildConversationTurnSnapshot().turns.length > 0;
 
                 if (hasCompletedTurns && __s.settings.uiTemplateEnabled && generatedAssistantMessageId && !__s.settings.uiTemplateMainModelAnalysis) {
                     nextTick(() => {
                         __s.updateUiTemplatesFromChat({ manual: false, targetMessageId: generatedAssistantMessageId });
                     });
-                }
-
-                // 记忆提取：在对话正常完成后异步提取记忆（用户取消时不触发）
-                if (hasCompletedTurns && __s.memorySettings.enabled) {
-                    nextTick(__s.startAutomaticMemoryPatrol);
                 }
 
                 // 主动工具发的微信：等含工具续写的整轮 RP 全部结束、RP 消息已镜像进时间线后，

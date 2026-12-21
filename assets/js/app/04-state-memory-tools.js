@@ -1,5 +1,5 @@
 /**
- * RP-Hub 应用模块 04 · 记忆系统与主动工具的状态及归一化
+ * RP-Hub 应用模块 04 · 主动工具的状态与归一化、设置弹窗开关
  *
  * 拆分自原 assets/js/app.js 中 setup() 的第 1110–1305 行。
  * 本文件是一个 App 模块函数，在 app.js 的 setup() 里按序号依次调用。
@@ -15,61 +15,10 @@
     window.RPHubAppSections = window.RPHubAppSections || {};
     window.RPHubAppSections.stateMemoryTools = function (__s) {
 
-        // --- Memory System State ---
-        const SUMMARY_EMBEDDING_BATCH_SIZE = 16;
-        __s.SUMMARY_EMBEDDING_BATCH_SIZE = SUMMARY_EMBEDDING_BATCH_SIZE;
-        const SUMMARY_RECALL_LIMIT = 10;
-        __s.SUMMARY_RECALL_LIMIT = SUMMARY_RECALL_LIMIT;
-        const SUMMARY_RECALL_MIN_SIMILARITY = 0.48;
-        __s.SUMMARY_RECALL_MIN_SIMILARITY = SUMMARY_RECALL_MIN_SIMILARITY;
-        const CLASSIC_MEMORY_MIN_CONCURRENCY = 1;
-        __s.CLASSIC_MEMORY_MIN_CONCURRENCY = CLASSIC_MEMORY_MIN_CONCURRENCY;
-        const CLASSIC_MEMORY_MAX_CONCURRENCY = 10;
-        __s.CLASSIC_MEMORY_MAX_CONCURRENCY = CLASSIC_MEMORY_MAX_CONCURRENCY;
-        const CLASSIC_MEMORY_DEFAULT_CONCURRENCY = 5;
-        __s.CLASSIC_MEMORY_DEFAULT_CONCURRENCY = CLASSIC_MEMORY_DEFAULT_CONCURRENCY;
-        const CLASSIC_SECONDARY_KEEP_TURNS = 25;
-        __s.CLASSIC_SECONDARY_KEEP_TURNS = CLASSIC_SECONDARY_KEEP_TURNS;
-        const CLASSIC_SECONDARY_GROUP_SIZE = 5;
-        __s.CLASSIC_SECONDARY_GROUP_SIZE = CLASSIC_SECONDARY_GROUP_SIZE;
-        const MEMORY_MODE_ENHANCED = 'enhanced';
-        __s.MEMORY_MODE_ENHANCED = MEMORY_MODE_ENHANCED;
-        const MEMORY_MODE_CLASSIC = 'classic';
-        __s.MEMORY_MODE_CLASSIC = MEMORY_MODE_CLASSIC;
-        const SUMMARY_KEEP_FLOORS_MIN = 10;
-        __s.SUMMARY_KEEP_FLOORS_MIN = SUMMARY_KEEP_FLOORS_MIN;
-        const SUMMARY_KEEP_FLOORS_MAX = 40;
-        __s.SUMMARY_KEEP_FLOORS_MAX = SUMMARY_KEEP_FLOORS_MAX;
-        const SUMMARY_KEEP_FLOORS_DEFAULT = 20;
-        __s.SUMMARY_KEEP_FLOORS_DEFAULT = SUMMARY_KEEP_FLOORS_DEFAULT;
-        const LIST_PAGE_SIZE = 10;
-        __s.LIST_PAGE_SIZE = LIST_PAGE_SIZE;
-        const classicMemories = ref([]);
-        __s.classicMemories = classicMemories;
-        const classicMemoryPage = ref(1);
-        __s.classicMemoryPage = classicMemoryPage;
-        const memorySettings = reactive({
-            enabled: false,
-            mode: MEMORY_MODE_CLASSIC,
-            embeddingModel: '',
-            classicModel: '',
-            summaryKeepFloors: SUMMARY_KEEP_FLOORS_DEFAULT,
-            classicConcurrency: CLASSIC_MEMORY_DEFAULT_CONCURRENCY
-        });
-        __s.memorySettings = memorySettings;
-        const isClassicBatchExtracting = ref(false);
-        __s.isClassicBatchExtracting = isClassicBatchExtracting;
-        const memoryBackfillProgress = ref({ status: 'idle', message: '', phase: '', stages: [] });
-        __s.memoryBackfillProgress = memoryBackfillProgress;
-        const retryingClassicMemoryId = ref('');
-        __s.retryingClassicMemoryId = retryingClassicMemoryId;
         __s._isApplyingCharacterScopedData = false;
-        __s._classicMemoriesLoaded = false;
         __s._characterSwitchEpoch = 0;
         __s._characterSwitchSavePromise = Promise.resolve();
         __s._initComplete = false;
-
- // 守卫标志：防止 onMounted 初始化阶段写入默认值覆盖服务端数据
 
         // --- Active Tool System State ---
         const normalizeActiveToolAggressiveness = (value) => (
@@ -99,40 +48,7 @@
         __s.normalizeActiveToolAggressivenessSettings = normalizeActiveToolAggressivenessSettings;
         const activeTools = ref(getDefaultActiveToolDefinitions());
         __s.activeTools = activeTools;
-        const normalizeKeepFloors = (value, min, max, fallback) => {
-            const floors = Number(value);
-            if (!Number.isFinite(floors)) return fallback;
-            return Math.max(min, Math.min(max, Math.round(floors / 2) * 2));
-        };
-        __s.normalizeKeepFloors = normalizeKeepFloors;
-        const normalizeClassicMemoryConcurrency = (value) => {
-            const concurrency = Number(value);
-            if (!Number.isFinite(concurrency)) return CLASSIC_MEMORY_DEFAULT_CONCURRENCY;
-            return Math.max(CLASSIC_MEMORY_MIN_CONCURRENCY, Math.min(CLASSIC_MEMORY_MAX_CONCURRENCY, Math.round(concurrency)));
-        };
-        __s.normalizeClassicMemoryConcurrency = normalizeClassicMemoryConcurrency;
-        const normalizeMemorySettings = () => {
-            if (!memorySettings.classicModel && memorySettings.model) {
-                memorySettings.classicModel = String(memorySettings.model).trim();
-            }
-            const fields = new Set(['enabled', 'mode', 'embeddingModel', 'classicModel', 'summaryKeepFloors', 'classicConcurrency']);
-            Object.keys(memorySettings).forEach(key => {
-                if (!fields.has(key)) delete memorySettings[key];
-            });
-            // 只迁移旧模式选择，不读取旧分片。
-            memorySettings.mode = [MEMORY_MODE_ENHANCED, 'vector'].includes(memorySettings.mode)
-                ? MEMORY_MODE_ENHANCED : MEMORY_MODE_CLASSIC;
-            memorySettings.classicModel = String(memorySettings.classicModel || '').trim();
-            memorySettings.embeddingModel = String(memorySettings.embeddingModel || '').trim();
-            memorySettings.summaryKeepFloors = normalizeKeepFloors(
-                memorySettings.summaryKeepFloors,
-                SUMMARY_KEEP_FLOORS_MIN,
-                SUMMARY_KEEP_FLOORS_MAX,
-                SUMMARY_KEEP_FLOORS_DEFAULT
-            );
-            memorySettings.classicConcurrency = normalizeClassicMemoryConcurrency(memorySettings.classicConcurrency);
-        };
-        __s.normalizeMemorySettings = normalizeMemorySettings;
+
         const normalizeActiveToolCallName = (value) => {
             const raw = String(value || '').trim();
             const matched = raw.match(/^<\s*([^:\s>]+)\s*:/);
@@ -234,8 +150,6 @@
         __s.estimatedGenerationTime = estimatedGenerationTime;
         const showWorldInfoSettings = ref(false);
         __s.showWorldInfoSettings = showWorldInfoSettings;
-        const showMemorySettings = ref(false);
-        __s.showMemorySettings = showMemorySettings;
         const settingsHelpTopic = ref('');
         __s.settingsHelpTopic = settingsHelpTopic;
         const showActiveToolSettings = ref(false);

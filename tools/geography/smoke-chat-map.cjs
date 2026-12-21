@@ -53,7 +53,7 @@ const check = (label, condition) => { assert.ok(condition, label); console.log('
                 geography: { enabled: true, worldId: 'jiangnan-south-campus', bindings: { character: { home: 'dorm-3' }, user: { home: 'dorm-13' } } } });
             await r.selectCharacter(r.characters.length - 1, false, { silent: true });
             r.settings.apiUrl = 'https://mock.local/v1'; r.settings.apiKey = 'fixture'; r.settings.model = 'mock';
-            r.settings.cotEnabled = false; r.settings.autoImageGen = false; r.settings.uiTemplateEnabled = false; r.memorySettings.enabled = false;
+            r.settings.cotEnabled = false; r.settings.autoImageGen = false; r.settings.uiTemplateEnabled = false;
             r.settings.useCharacterBackground = false;
             r.activeTools.forEach(t => t.enabled = false);
         });

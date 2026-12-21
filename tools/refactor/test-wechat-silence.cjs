@@ -275,19 +275,19 @@ test('普通 JSON、旧别名、纯文本、emoji、小作文与数量上限仍�
   assert.equal(p.parseReply(JSON.stringify({ messages: Array(20).fill('好') })).length, 6);
 });
 
-test('人格、关系、场景、记忆与收尾规则一起注入，旧至少两条要求已移除', () => {
+test('人格、关系、场景、前情提要与收尾规则一起注入，旧至少两条要求与长期记忆已移除', () => {
   const { state: s, protocol: p } = harness();
   const prompt = s.buildWechatSystemPrompt();
   for (const text of ['内敛，嘴硬心软', '老同学', '深夜', '对方叫阿伟', p.REPLY_DECISION_RULE]) {
     assert.ok(prompt.includes(text));
   }
   assert.ok(!p.PROTOCOL.includes('就至少发 2 条消息'));
-  const withMemory = p.buildSystemPrompt('人设', { extraRules: '旧规则', memory: '记忆', rpSummary: '剧情', mediaPrompt: '本轮图片说明' });
-  assert.ok(withMemory.indexOf(p.REPLY_DECISION_RULE) > withMemory.indexOf('旧规则'));
-  assert.ok(withMemory.indexOf(p.REPLY_DECISION_RULE) > withMemory.indexOf('本轮图片说明'));
-  assert.ok(withMemory.indexOf('【长期记忆】') > withMemory.indexOf(p.REPLY_DECISION_RULE));
-  assert.ok(withMemory.indexOf('【之前发生的事】\n剧情') > withMemory.indexOf('【长期记忆】'));
-  assert.ok(withMemory.endsWith(p.REPLY_DECISION_REMINDER));
+  const withRecap = p.buildSystemPrompt('人设', { extraRules: '旧规则', memory: '记忆', rpSummary: '剧情', mediaPrompt: '本轮图片说明' });
+  assert.ok(withRecap.indexOf(p.REPLY_DECISION_RULE) > withRecap.indexOf('旧规则'));
+  assert.ok(withRecap.indexOf(p.REPLY_DECISION_RULE) > withRecap.indexOf('本轮图片说明'));
+  assert.ok(!withRecap.includes('【长期记忆】'));
+  assert.ok(withRecap.indexOf('【之前发生的事】\n剧情') > withRecap.indexOf(p.REPLY_DECISION_RULE));
+  assert.ok(withRecap.endsWith(p.REPLY_DECISION_REMINDER));
 });
 
 test('1+1 → 2 → 好的 → 空回 → 新问题：无空白气泡，状态与上下文正常接续', async () => {

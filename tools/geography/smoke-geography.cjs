@@ -60,7 +60,7 @@ const check = (label, condition) => { assert.ok(condition, label); console.log('
             r.characters.push({ ...c, uuid: 'geo-character', worldInfo: c.worldInfoEntries, first_mes: '我在实验楼A区', wechatEnabled: true, wechatSpeed: 'fast', wechatStickerRate: 'off' });
             await r.selectCharacter(r.characters.length - 1, false, { silent: true });
             r.settings.apiUrl = 'https://mock.local/v1'; r.settings.apiKey = 'fixture'; r.settings.model = 'mock';
-            r.settings.cotEnabled = false; r.settings.autoImageGen = false; r.settings.uiTemplateEnabled = false; r.memorySettings.enabled = false;
+            r.settings.cotEnabled = false; r.settings.autoImageGen = false; r.settings.uiTemplateEnabled = false;
             r.activeTools.forEach(t => t.enabled = false);
             r.userInput = '我在13栋，你能来吗？'; await r.sendMessage();
         }, card);

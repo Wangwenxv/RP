@@ -297,7 +297,6 @@
         { view: 'chat', label: '聊天', icon: 'M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z' },
         { view: 'chat-map', label: '地理地图', icon: 'm9 18-6 3V6l6-3 6 3 6-3v15l-6 3-6-3ZM9 3v15M15 6v15' },
         { view: 'characters', label: '角色卡管理', icon: 'M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z' },
-        { view: 'memory', label: '记忆系统', status: 'memory', icon: 'M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z' },
         { view: 'uitemplates', label: 'UI模板', status: 'ui', icon: 'M4 5a2 2 0 012-2h12a2 2 0 012 2v14a2 2 0 01-2 2H6a2 2 0 01-2-2V5zm4 3h8M8 12h8M8 16h5' },
         { view: 'usage', label: '用量统计', icon: 'M4 19V9m5 10V5m5 14v-7m5 7V3M3 21h18' }
     ]);
@@ -318,7 +317,6 @@
         props: {
             currentView: { type: String, required: true },
             open: Boolean,
-            memoryProcessing: Boolean,
             uiTemplateRunning: Boolean,
             user: { type: Object, required: true }
         },
@@ -417,7 +415,7 @@
                                             </svg>
                                         </span>
                                         <span>{{ item.label }}</span>
-                                        <i v-if="(item.status === 'memory' && memoryProcessing) || (item.status === 'ui' && uiTemplateRunning)"
+                                        <i v-if="item.status === 'ui' && uiTemplateRunning"
                                             class="app-navigation-status" aria-label="处理中"></i>
                                     </button>
                                 </div>
@@ -716,105 +714,6 @@
                             向下滑动查看完整内容
                         </div>
                     </div>
-            </modal-shell>`
-    };
-
-    const MemoryBackfillModal = {
-        props: {
-            show: Boolean,
-            progress: { type: Object, required: true }
-        },
-        emits: ['close', 'stop', 'retry'],
-        setup(props, { emit }) {
-            const dialog = ref(null);
-            let previousFocus = null;
-            watch(() => props.show, async show => {
-                if (show) {
-                    previousFocus = document.activeElement;
-                    await nextTick();
-                    dialog.value?.focus();
-                } else if (previousFocus?.isConnected) previousFocus.focus();
-            });
-            const onKeydown = event => {
-                if (event.key === 'Escape') {
-                    event.stopPropagation();
-                    emit('close');
-                } else if (event.key === 'Tab') {
-                    const buttons = [...dialog.value.querySelectorAll('button:not(:disabled)')];
-                    const first = buttons[0], last = buttons[buttons.length - 1];
-                    if (event.shiftKey && (event.target === first || event.target === dialog.value)) {
-                        event.preventDefault();
-                        last?.focus();
-                    } else if (!event.shiftKey && event.target === last) {
-                        event.preventDefault();
-                        first?.focus();
-                    }
-                }
-            };
-            const running = computed(() => props.progress.status === 'running');
-            const formatDuration = milliseconds => {
-                const seconds = Math.max(1, Math.ceil(milliseconds / 1000));
-                if (seconds < 60) return seconds + '秒';
-                const minutes = Math.ceil(seconds / 60);
-                return minutes < 60 ? minutes + '分钟' : Math.floor(minutes / 60) + '小时' + (minutes % 60 ? minutes % 60 + '分钟' : '');
-            };
-            const stageTiming = stage => {
-                if (stage.current >= stage.total || !running.value || props.progress.phase !== stage.key) return '';
-                if (!stage.current || !stage.elapsedMs) return '';
-                const remaining = stage.elapsedMs / stage.current * (stage.total - stage.current);
-                return '预计' + formatDuration(remaining);
-            };
-            const stages = computed(() => props.progress.stages.filter(stage => stage.total > 0));
-            const statusLabel = computed(() => ({ running: '正在补录', done: '', stopped: '已停止', error: '未完成' }[props.progress.status] || ''));
-            return { dialog, onKeydown, running, stages, statusLabel, stageTiming };
-        },
-        template: `
-            <modal-shell v-if="show" overlay-class="z-[80] bg-black/50 backdrop-blur-sm p-2 md:p-3 animate-fade-in"
-                panel-class="bg-white rounded-2xl border border-gray-200 w-full max-w-2xl flex flex-col shadow-2xl max-h-[94vh] overflow-hidden">
-                <section ref="dialog" class="flex max-h-[94vh] flex-col outline-none" tabindex="-1"
-                    role="dialog" aria-modal="true" aria-labelledby="memory-backfill-title" @keydown="onKeydown">
-                    <modal-header @close="$emit('close')">
-                        <div class="flex items-center gap-3">
-                            <div class="p-2 bg-primary-50 text-primary-600 rounded-lg">
-                                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z"></path>
-                                </svg>
-                            </div>
-                            <div>
-                                <h3 id="memory-backfill-title" class="text-lg font-bold text-gray-800 leading-tight">补录记忆</h3>
-                                <p v-if="statusLabel" class="text-xs text-gray-500" role="status" aria-live="polite">{{ statusLabel }}</p>
-                            </div>
-                        </div>
-                    </modal-header>
-                    <div class="flex-1 min-h-0 p-6 space-y-6 bg-gray-50/30 overflow-y-auto custom-scrollbar">
-                        <p v-if="progress.message" class="break-words text-sm leading-relaxed"
-                            :class="progress.status === 'error' ? 'text-red-600' : 'text-gray-500'" role="status">{{ progress.message }}</p>
-                        <div v-if="stages.length" class="space-y-4">
-                            <div v-for="stage in stages" :key="stage.key" class="bg-white border border-gray-200 rounded-xl p-4 shadow-sm">
-                                <div class="mb-2 flex items-center justify-between gap-3 text-sm">
-                                    <span class="font-medium text-gray-700">{{ stage.title }}</span>
-                                    <span class="text-xs" :class="stage.current >= stage.total ? 'text-primary-600' : 'text-gray-400'">
-                                        {{ stage.current >= stage.total ? '已完成' : running ? (stageTiming(stage) || '等待中') : '未完成' }}
-                                    </span>
-                                </div>
-                                <div class="h-2 overflow-hidden rounded-full bg-gray-100" role="progressbar"
-                                    :aria-label="stage.title" :aria-valuenow="stage.current" aria-valuemin="0" :aria-valuemax="stage.total">
-                                    <div class="h-full rounded-full bg-primary-600 transition-[width] duration-300 motion-reduce:transition-none"
-                                        :style="{ width: Math.min(100, stage.current / stage.total * 100) + '%' }"></div>
-                                </div>
-                                <div class="mt-2 flex justify-between text-xs tabular-nums text-gray-500">
-                                    <span>{{ stage.current.toLocaleString() }} / {{ stage.total.toLocaleString() }} {{ stage.unit }}</span>
-                                    <span>{{ Math.floor(stage.current / stage.total * 100) }}%</span>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                    <div class="p-4 md:p-5 border-t border-gray-100 flex justify-end space-x-3 bg-gray-50/80 backdrop-blur-sm flex-shrink-0">
-                        <button v-if="running" type="button" @click="$emit('stop')" class="modal-secondary-button">停止补录</button>
-                        <button v-else-if="stages.length && progress.status !== 'done'" type="button" @click="$emit('retry')" class="modal-secondary-button">继续补录</button>
-                        <button type="button" @click="$emit('close')" class="modal-primary-button">{{ running ? '后台继续' : '关闭' }}</button>
-                    </div>
-                </section>
             </modal-shell>`
     };
 
@@ -1308,10 +1207,17 @@
                 { value: 'personality', label: '人设' },
                 { value: 'first_mes', label: '开场白' },
                 { value: 'characterMemory', label: '角色记忆' },
+                { value: 'agency', label: '代控' },
                 { value: 'imageReferences', label: '参考图' },
                 { value: 'geography', label: '地理环境' }
             ]
         }),
+        computed: {
+            agencyControls() {
+                const c = this.character?.agencyControls || {};
+                return { mainCharacter: c.mainCharacter !== false, user: c.user === true, npc: c.npc !== false };
+            }
+        },
         watch: {
             character() { this.memoryError = ''; this.readingMemory = false; },
             show() { this.memoryError = ''; }
@@ -1319,6 +1225,9 @@
         methods: {
             updateField(field, value) {
                 this.$emit('update-field', { field, value });
+            },
+            setAgencyControl(key, value) {
+                this.updateField('agencyControls', { ...this.agencyControls, [key]: value });
             },
             async importMemory(event) {
                 const file = event.target.files[0];
@@ -1411,6 +1320,30 @@
                                 <input type="file" accept=".md,.markdown,text/markdown" :disabled="readingMemory" @change="importMemory">
                             </label>
                             <p v-if="memoryError" role="alert" class="text-sm text-red-600">{{ memoryError }}</p>
+                        </div>
+                        <div v-if="tab === 'agency'" class="animate-fade-in space-y-3">
+                            <p class="text-sm leading-relaxed text-gray-600">选择 AI 在扮演时可以为谁做决定。关闭后，AI 只承接已经写明的言行和客观结果，不替其新增决定、行动或心理；该设置会用于这个角色的 RP 和微信。</p>
+                            <label class="flex items-center justify-between gap-3 rounded-xl border border-gray-200 bg-white px-4 py-3 cursor-pointer select-none">
+                                <span class="flex flex-col">
+                                    <span class="text-sm font-bold text-gray-700">替主角色做决定</span>
+                                    <span class="text-[11px] text-gray-400">允许 AI 描写角色卡主角色的台词、行动、选择和心理（建议开启）</span>
+                                </span>
+                                <input type="checkbox" :checked="agencyControls.mainCharacter" @change="setAgencyControl('mainCharacter', $event.target.checked)" class="w-5 h-5 accent-primary-600 flex-shrink-0">
+                            </label>
+                            <label class="flex items-center justify-between gap-3 rounded-xl border border-gray-200 bg-white px-4 py-3 cursor-pointer select-none">
+                                <span class="flex flex-col">
+                                    <span class="text-sm font-bold text-gray-700">替玩家做决定</span>
+                                    <span class="text-[11px] text-gray-400">允许 AI 补写玩家角色的台词、行动和选择；默认关闭</span>
+                                </span>
+                                <input type="checkbox" :checked="agencyControls.user" @change="setAgencyControl('user', $event.target.checked)" class="w-5 h-5 accent-primary-600 flex-shrink-0">
+                            </label>
+                            <label class="flex items-center justify-between gap-3 rounded-xl border border-gray-200 bg-white px-4 py-3 cursor-pointer select-none">
+                                <span class="flex flex-col">
+                                    <span class="text-sm font-bold text-gray-700">替其他 NPC 做决定</span>
+                                    <span class="text-[11px] text-gray-400">允许 AI 扮演主角以外的 NPC 并推动他们的言行；默认开启</span>
+                                </span>
+                                <input type="checkbox" :checked="agencyControls.npc" @change="setAgencyControl('npc', $event.target.checked)" class="w-5 h-5 accent-primary-600 flex-shrink-0">
+                            </label>
                         </div>
                         <div v-if="tab === 'personality'" class="animate-fade-in h-full flex flex-col">
                             <div class="flex justify-between items-center mb-2"><label class="block text-sm font-bold text-gray-600">具体人设</label><span class="text-[10px] text-gray-400 font-mono bg-gray-100 px-1.5 py-0.5 rounded">{{ (character.personality || '').length }} 字</span></div>
@@ -3050,7 +2983,6 @@
         RetryConfirmModal,
         SettingsHelp,
         SettingsPageHeader,
-        MemoryBackfillModal,
         StoryBranchModal,
         TokenUsageView,
         UiTemplatesView,

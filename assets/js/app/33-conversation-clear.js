@@ -77,7 +77,6 @@
                 // 生成 finally 会调度后台补录，等它结束后再取消一次。
                 __s.abortConversationBackgroundWork();
                 __s.conversationRevision++;
-                __s.retryingClassicMemoryId.value = '';
                 __s.cancelPendingWechatSave();
                 clearTimeout(__s.chatHistorySaveTimer);
                 __s.chatHistorySaveTimer = null;
@@ -87,11 +86,6 @@
                 if (__s.getLoadedWechatScopeId() !== scope) {
                     const saved = await getScopedStoredValue('wechat_timeline', scope);
                     __s.replaceWechatTimeline(Array.isArray(saved) ? saved : [], scope);
-                }
-                if (!__s._classicMemoriesLoaded) {
-                    const saved = await getScopedStoredValue('classic_memories', scope);
-                    __s.classicMemories.value = prepareClassicMemoriesForRuntime(Array.isArray(saved) ? saved : []);
-                    __s._classicMemoriesLoaded = true;
                 }
                 const savedRecap = await getScopedStoredValue('story_recap', scope);
                 const recap = __s.storyRecap.value || savedRecap || null;
@@ -116,18 +110,14 @@
                         const clean = { ...message }; delete clean.uiTemplateBlocks; return clean;
                     });
                 }
-                const memories = mode === 'all' ? [] : firstRemovedTurn
-                    ? __s.trimClassicMemoriesToTurn(__s.classicMemories.value, firstRemovedTurn - 1)
-                    : __s.classicMemories.value;
                 const keptWechat = plan.timeline.filter(item => item.channel === 'wechat' && item.role !== 'system').length;
                 const nextRecap = mode === 'all' ? null : __s.trimStoryRecap(recap, firstRemovedTurn ? firstRemovedTurn - 1 : Infinity, keptWechat);
                 // 成功落盘后才替换界面；主事务失败时保留原记录，允许重试。
                 await window.RPHubStorage.setScopedStoredValues(scope, {
-                    chat: plan.history, classic_memories: memories, wechat_timeline: plan.timeline,
+                    chat: plan.history, wechat_timeline: plan.timeline,
                     story_recap: nextRecap, wechat_media_tasks: []
                 });
                 __s.chatHistory.value = plan.history;
-                __s.classicMemories.value = memories;
                 __s.replaceWechatTimeline(plan.timeline, scope);
                 __s.replaceStoryRecap(nextRecap, scope);
                 __s.clearPendingChatImages();
@@ -140,14 +130,13 @@
                 __s.closeWechatMessageMenu();
                 __s.resetChatRenderWindow();
                 __s.clearStoryBranchTransientContext();
-                __s.resetMemoryRecallFailure();
                 __s.resetGeographyBudget?.();
                 if (mode === 'all') __s.resetUiTemplateRuntimeState();
                 else if (firstRemovedTurn) __s.pruneUiTemplateChangesFromTurn(firstRemovedTurn);
                 __s.saveGlobalUiTemplateRuntimeForCharacter();
                 __s.updateCurrentStoryBranchSummary();
                 // 已取消旧防抖任务，显式保存它负责的配置，避免刚修改的设置丢失。
-                await __s.saveData({ saveChat: false, saveMemories: false, throwOnError: true });
+                await __s.saveData({ saveChat: false, throwOnError: true });
                 await __s.saveStoryBranchesForCharacter();
                 // 附件只删本次移除的引用；用户相册和其它分支仍可使用独立图片原件。
                 const removedDocs = plan.removed.filter(item => item.type === 'document' && item.document?.id)
@@ -155,7 +144,7 @@
                 if (mode === 'all') await __s.deleteWechatDocumentScope?.(scope);
                 else await __s.deleteWechatDocumentsForMessages?.(removedDocs);
                 __s.showConversationClear.value = false;
-                __s.showToast(mode === 'all' ? '当前分支的 RP、微信、记忆和前情提要已全部清空' : '本段内容已清空，切换前的剧情已保留', 'success');
+                __s.showToast(mode === 'all' ? '当前分支的 RP、微信和前情提要已全部清空' : '本段内容已清空，切换前的剧情已保留', 'success');
                 return true;
             } catch (error) {
                 console.error('清空对话失败:', error);

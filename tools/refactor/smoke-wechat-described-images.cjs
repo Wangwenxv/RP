@@ -57,7 +57,7 @@ const server = http.createServer((req, res) => {
     s.characters.push({ uuid: 'described-fixture', name: '苏祈雪', first_mes: '固定开场', description: '大学生', wechatEnabled: true, wechatSpeed: 'fast', wechatStickerRate: 'off' });
     await s.selectCharacter(s.characters.length - 1, false, { silent: true });
     s.settings.apiUrl = 'https://mock.local/v1'; s.settings.apiKey = 'fixture'; s.settings.model = 'mock';
-    s.memorySettings.enabled = false; s.memorySettings.classicModel = 'mock-summary'; s.activeTools.find(tool => tool.id === 'tool_wechat').enabled = true;
+    s.activeTools.find(tool => tool.id === 'tool_wechat').enabled = true;
     s.userInput = '描述图片测试：你在宿舍楼下看见路灯，想把眼前的景色发给我。'; await s.sendMessage();
   });
   await page.waitForFunction(() => window.__APP_PROXY__.showWechatPanel && !window.__APP_PROXY__.isWechatGenerating && window.__APP_PROXY__.wechatTimeline.some(item => item.media?.descriptionOnly));

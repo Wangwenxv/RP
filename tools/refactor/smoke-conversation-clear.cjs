@@ -48,7 +48,6 @@ const check = (label, value) => { assert.ok(value, label); checks++; console.log
     s.showUserSetupModal = false; s.user.name = '测试玩家';
     s.characters.push({ uuid: 'clear-fixture', name: '清空测试角色', first_mes: '固定新开场', wechatEnabled: true, wechatSpeed: 'fast' });
     s.settings.apiUrl = 'https://mock.local/v1'; s.settings.apiKey = 'fixture'; s.settings.model = 'mock';
-    s.memorySettings.enabled = false;
     await s.selectCharacter(0, false, { silent: true }); await s.openWechat();
     window.seedClearFixture = async (withLastWechat = true) => {
       s.chatHistory = [
@@ -61,9 +60,8 @@ const check = (label, value) => { assert.ok(value, label); checks++; console.log
       s.wechatTimeline = [mirror(0), mirror(1), mirror(2), wx('w1', 'PREV_WX 较早微信'), mirror(3), mirror(4)];
       if (withLastWechat) s.wechatTimeline.push(wx('w2', 'CURRENT_WX 本段微信'));
       const turns = window.RPHubContextUtils.buildConversationTurnSnapshot(s.chatHistory).turns;
-      s.classicMemories = turns.map(turn => ({ id: 'm' + turn.turn, turn: turn.turn, summary: 'OLD_MEMORY_' + turn.turn }));
       s.storyRecap = { text: 'OLD_RECAP 含全部旧剧情与本段微信', coversThroughTurn: turns.length, coversWechatCount: withLastWechat ? 2 : 1, keepRPTurns: 0, keepWechatCount: 0 };
-      await window.RPHubStorage.setScopedStoredValues('clear-fixture', { chat: s.chatHistory, classic_memories: s.classicMemories, wechat_timeline: s.wechatTimeline, story_recap: s.storyRecap });
+      await window.RPHubStorage.setScopedStoredValues('clear-fixture', { chat: s.chatHistory, wechat_timeline: s.wechatTimeline, story_recap: s.storyRecap });
     };
     await window.seedClearFixture();
     await window.RPHubStorage.setScopedStoredValue('chat', 'other-branch', [{ content: 'OTHER_BRANCH' }]);
@@ -86,9 +84,8 @@ const check = (label, value) => { assert.ok(value, label); checks++; console.log
   await page.evaluate(async () => { await window.seedClearFixture(false); await window.__APP_PROXY__.closeWechat(); await window.__APP_PROXY__.clearChat(); });
   await page.getByRole('button', { name: /清空本段 RP/ }).click();
   await page.waitForFunction(() => !window.__APP_PROXY__.showConversationClear);
-  const rpSegment = await page.evaluate(() => ({ history: window.__APP_PROXY__.chatHistory, memory: window.__APP_PROXY__.classicMemories, timeline: window.__APP_PROXY__.wechatTimeline }));
+  const rpSegment = await page.evaluate(() => ({ history: window.__APP_PROXY__.chatHistory, timeline: window.__APP_PROXY__.wechatTimeline }));
   check('RP 本段保留较早 RP/微信，移除本段正文和镜像', /PREV_RP/.test(JSON.stringify(rpSegment.history)) && /PREV_WX/.test(JSON.stringify(rpSegment.timeline)) && !/CURRENT_RP/.test(JSON.stringify(rpSegment)));
-  check('RP 本段对应的记忆已裁剪', rpSegment.memory.length < 3 && rpSegment.memory.length > 0);
 
   await page.evaluate(async () => { const s = window.__APP_PROXY__; await s.openWechat(); await window.seedClearFixture();
     await window.RPHubStorage.setScopedStoredValue('wechat_media_tasks', 'clear-fixture', [{ id: 'old-task', scopeId: 'clear-fixture', status: 'failed' }]);
@@ -98,11 +95,12 @@ const check = (label, value) => { assert.ok(value, label); checks++; console.log
   await page.waitForFunction(() => !window.__APP_PROXY__.showConversationClear);
   const all = await page.evaluate(async () => {
     const s = window.__APP_PROXY__, S = window.RPHubStorage;
-    return { history: s.chatHistory, memory: s.classicMemories, timeline: s.wechatTimeline, recap: s.storyRecap,
+    return { history: s.chatHistory, timeline: s.wechatTimeline, recap: s.storyRecap,
       storedRecap: await S.getScopedStoredValue('story_recap', 'clear-fixture'), tasks: await S.getScopedStoredValue('wechat_media_tasks', 'clear-fixture'),
+      legacyMemory: await S.getScopedStoredValue('classic_memories', 'clear-fixture'),
       other: await S.getScopedStoredValue('chat', 'other-branch') };
   });
-  check('全部清空回到开场，RP/微信/记忆/磁盘提要/任务一起清空', all.history.length === 1 && all.history[0].content === '固定新开场' && !all.memory.length && !all.timeline.length && all.recap === null && all.storedRecap === null && !all.tasks.length);
+  check('全部清空回到开场，RP/微信/磁盘提要/任务一起清空，不再写入旧记忆', all.history.length === 1 && all.history[0].content === '固定新开场' && !all.timeline.length && all.recap === null && all.storedRecap === null && !all.tasks.length && all.legacyMemory == null);
   check('其它分支记录保留', all.other[0].content === 'OTHER_BRANCH');
   await page.reload({ waitUntil: 'load' }); await ready();
   await page.waitForFunction(() => window.__APP_PROXY__.currentCharacter?.uuid === 'clear-fixture');

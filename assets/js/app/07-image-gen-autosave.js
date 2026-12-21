@@ -400,7 +400,7 @@
 
         // Debounced Save
         const debouncedSave = debounce(() => {
-            __s.saveData({ saveMemories: false, saveCharacters: false });
+            __s.saveData({ saveCharacters: false });
         }, 1000);
         __s.debouncedSave = debouncedSave;
         const debouncedCharacterSave = debounce(() => {

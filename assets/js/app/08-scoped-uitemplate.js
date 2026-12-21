@@ -189,7 +189,7 @@
 
             if (changedFieldCount > 0) {
                 saveGlobalUiTemplateRuntimeForCharacter();
-                __s.saveData({ saveMemories: false });
+                __s.saveData({});
                 __s.markUiTemplateStatus('success', `更新 ${changedFieldCount} 项`, 0, targetMessage.id || null);
                 return { handled: true, changed: true };
             }

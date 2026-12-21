@@ -57,7 +57,7 @@
 
 | 文件 | 本轮责任 |
 | --- | --- |
-| `assets/js/built-in-content.js` | 新增 `buildRpNarrativeScopePrompt`，仅在 RP 共享约束中注入；同步最终玩家提醒、下一轮提示、开场分析、COT、人称与去用户中心化预设；逐轮总结、二次压缩和提要保留人物知情来源 |
+| `assets/js/built-in-content.js` | `buildRpNarrativeScopePrompt`，仅在 RP 共享约束中注入并随 `agencyControls` 分支；同步最终玩家提醒、下一轮提示、开场分析、COT、人称与去用户中心化预设；提要素材保留人物知情来源（旧逐轮总结/二次压缩已删除） |
 | `assets/js/app/25-wechat.js` | RP 回灌明确区分玩家原输入和多场景旁白，不再把整段 AI 叙述标成“你（角色）” |
 | `assets/js/wechat-protocol.js` | 微信只继承属于角色自己的现实处境及有来源认知，不能隔空知道别处事件或秘密 |
 | `assets/js/app/26-recap.js` | 注入的提要作为叙述背景，不再称为“你已知的背景” |
@@ -77,7 +77,7 @@
 
 同时说明 RP 第二人称“你”指玩家，角色台词按说话人判断。人物自己的现实限制仍有效，例如手机被收走、熟睡或无法安全回复；来源区分不表示可以忽略已有处境。
 
-逐轮总结、二次压缩与前情提要均明确保留 NPC 独立活动、人物知情来源与未决请求。摘要是世界叙述资料，不是所有人物共同经历的记忆。没有修改存储结构，也没有自动改写历史正文或已有摘要。
+前情提要（含自动压缩）明确保留 NPC 独立活动、人物知情来源与未决请求。摘要是世界叙述资料，不是所有人物共同经历的记忆。没有修改存储结构，也没有自动改写历史正文或已有摘要；旧逐轮总结/二次压缩提示词已随记忆系统删除。
 
 ## 生效方式
 
@@ -92,7 +92,7 @@
 以下八组离线回归共 **143 项通过**（含后续主动微信交接的4项新增回归）：
 
 ```powershell
-node --test tools/refactor/test-player-agency.cjs tools/refactor/test-wechat-silence.cjs tools/refactor/test-wechat-time.cjs tools/refactor/test-wechat-media.cjs tools/refactor/test-wechat-voice.cjs tools/refactor/test-wechat-documents.cjs tools/refactor/test-memory-recall.cjs tools/refactor/test-full-backup.cjs
+node --test tools/refactor/test-player-agency.cjs tools/refactor/test-wechat-silence.cjs tools/refactor/test-wechat-time.cjs tools/refactor/test-wechat-media.cjs tools/refactor/test-wechat-voice.cjs tools/refactor/test-wechat-documents.cjs tools/refactor/test-full-backup.cjs
 node tools/refactor/smoke-player-agency.cjs
 ```
 
@@ -105,7 +105,7 @@ node tools/refactor/smoke-player-agency.cjs
 - `rp-world-invitation`：角色提出求助，保留玩家回应点。
 - `rp-world-refusal`：玩家拒绝后，角色自己找其他办法。
 
-原 COT 开关、Gemini 工具正文、基础总结、增强召回、提要、原生工具续写、更新卡及模拟旧卡场景也通过，无页面运行时错误。请求证据在忽略目录 `.refactor-tmp/player-agency/requests.json`，只含测试数据。
+原 COT 开关、Gemini 工具正文、提要、原生工具续写、更新卡及模拟旧卡场景也通过，无页面运行时错误。请求证据在忽略目录 `.refactor-tmp/player-agency/requests.json`，只含测试数据。
 
 **这些是提示词及程序管线测试，不是真实模型语义评测。** 本次尝试控制用户已配置的内置浏览器 `file:///C:/Users/25428/Desktop/File_About/RP/index.html` 时，浏览器工具返回 `Blocked browser navigation by Browser Use URL policy`。因此没有在该页面完成 `qwen3.7-plus` 试玩，也没有发出真实模型 API 请求。不能把上述脚本化回复当作 qwen 的输出或宣称模型已完全消除代写。
 

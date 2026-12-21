@@ -139,7 +139,7 @@ const check = (label, ok) => { assert.ok(ok, label); console.log('PASS ' + label
         check('自建图的局部查询不含图片和完整世界数据', await page.evaluate(id => { const record = window.__APP_PROXY__.mapRecords.find(m => m.world.id === id); const text = JSON.stringify(window.RPHubGeography.execute(record.world, {}, { operation: 'place', query: '测试食堂' })); return text.includes('供应夜宵') && !/base64|edges|metersPerUnit/.test(text); }, id));
         await page.evaluate(async () => {
             const r = window.__APP_PROXY__; await r.selectCharacter(r.characters.length - 1, false, { silent: true });
-            r.settings.apiUrl = 'https://mock.local/v1'; r.settings.apiKey = 'fixture'; r.settings.model = 'mock'; r.settings.cotEnabled = false; r.settings.autoImageGen = false; r.settings.uiTemplateEnabled = false; r.memorySettings.enabled = false; r.activeTools.forEach(t => t.enabled = false);
+            r.settings.apiUrl = 'https://mock.local/v1'; r.settings.apiKey = 'fixture'; r.settings.model = 'mock'; r.settings.cotEnabled = false; r.settings.autoImageGen = false; r.settings.uiTemplateEnabled = false; r.activeTools.forEach(t => t.enabled = false);
             r.chatHistory.push({ id: 'custom-char-location', role: 'user', content: '/geo character 测试食堂' }); r.userInput = '我在测试宿舍，你过来多久？'; await r.sendMessage();
         });
         check('RP实际调用绑定的自建地图，续写拿到2分钟及地点用途', requests.length === 2 && requests[1].body.messages.some(m => m.role === 'tool' && m.content.includes('供应夜宵') && /"typicalMinutes"\s*:\s*2\D/.test(m.content)));

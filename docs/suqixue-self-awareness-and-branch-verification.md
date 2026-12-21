@@ -33,7 +33,7 @@
 
 本轮在用户已有页面完成 主线→外貌认知流式诊断→主线：诊断分支恢复“你从哪找的这些”；主线恢复“怎么了”及“你拿谁的照片来考我”。两条分支没有互相覆盖，原消息和图片均可见。最终页面恢复苏祈雪主线微信，截图为 `branch-restored-main.jpg`。
 
-但 `21-character-lifecycle.js:createStoryBranch` 只读取/复制 `chat` 和 `classic_memories`，以及模板runtime；没有读取、裁剪或写入 `wechat_timeline`。所以新分支没有微信记录，首次打开只会补充RP镜像。
+（2026-11 当时）`21-character-lifecycle.js:createStoryBranch` 只读取/复制 `chat` 和 `classic_memories`，以及模板runtime；没有读取、裁剪或写入 `wechat_timeline`。所以新分支没有微信记录，首次打开只会补充RP镜像。后续分支实现已改为按分叉点复制 `chat` 与 `wechat_timeline` 并复制相关附件（见 `21-character-lifecycle.js` 的 `forkTimeline`/`prepareForkResources`）；旧 `classic_memories` 已删除。
 
 隔离复现使用真实21、25模块和fixture存储，脚本为 `.refactor-tmp/suqixue-self-awareness/verify-branches.cjs`，结果见 `branch-verification.json`：
 

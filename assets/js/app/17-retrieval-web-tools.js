@@ -14,6 +14,10 @@
 (function () {
     window.RPHubAppSections = window.RPHubAppSections || {};
     window.RPHubAppSections.retrievalWeb = function (__s) {
+        const trimMemoryText = (text, maxLength = 1800) => {
+            const cleanText = String(text || '').replace(/\n{3,}/g, '\n\n').trim();
+            return cleanText.length <= maxLength ? cleanText : `${cleanText.slice(0, maxLength)}...`;
+        };
         const extractKeywordToolTerms = (query) => {
             const cleanQuery = trimMemoryText(query, 300);
             if (!cleanQuery) return [];

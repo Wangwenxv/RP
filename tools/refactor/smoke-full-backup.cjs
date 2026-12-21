@@ -50,11 +50,9 @@ const server = http.createServer((req, res) => {
       s.characters.value = [{ uuid: 'backup-a', name: '角色甲', description: '测试', personality: '', first_mes: '', avatar: '', wechatEnabled: true },
         { uuid: 'backup-b', name: '角色乙', description: '第二个角色', first_mes: '', avatar: '' }];
       await s.selectCharacter(0, false, { silent: true });
-      Object.assign(s.memorySettings, { enabled: false, mode: 'classic', classicModel: '' });
       Object.assign(s.settings, { apiUrl: 'https://mock.local/v1', customApiUrl: 'https://mock.local/v1', apiProviderId: 'custom', apiKey: 'backup-api-secret', imageGenKey: 'backup-image-secret', model: 'backup-model' });
       s.user.name = '备份玩家';
       s.chatHistory.value = [{ id: 'u1', role: 'user', content: 'RP 原始对话' }, { id: 'a1', role: 'assistant', content: '角色原文' }];
-      s.classicMemories.value = [{ id: 'm1', classicMemory: true, turn: 1, summary: '保留的总结', enabled: true, sourceUserIds: ['u1'], sourceAssistantIds: ['a1'] }];
       s.storyBranches.value.push({ id: 'alt', name: '另一个分支', createdAt: Date.now(), updatedAt: Date.now(), parentId: 'main', forkTurn: 1 });
       await S.setScopedStoredValue('chat', s.getStoryBranchScopeId('backup-a', 'alt'), [{ id: 'alt-a', role: 'assistant', content: '分支剧情' }]);
       await S.setScopedStoredValue('chat', 'backup-b', [{ id: 'b-a', role: 'assistant', content: '乙的聊天' }]);
@@ -136,7 +134,7 @@ const server = http.createServer((req, res) => {
       const voice = await window.RPHubWeChatVoice.createLibrary(S).read(fixture.voiceId, 'backup-a');
       const documents = window.RPHubWeChatDocuments.createLibrary(S), document = await documents.blob(fixture.documentId);
       return { names: s.characters.value.map(c => c.name), user: s.user.name, chat: s.chatHistory.value[1].content,
-        memory: s.classicMemories.value[0].summary, timeline: s.wechatTimeline.value.map(item => item.content),
+        timeline: s.wechatTimeline.value.map(item => item.content),
         alt: (await S.getScopedStoredValue('chat', s.getStoryBranchScopeId('backup-a', 'alt')))[0].content,
         other: (await S.getScopedStoredValue('chat', 'backup-b'))[0].content,
         imageBytes: image.size, voice: await voice.text(), document: await document.text(), notes: await documents.reader(fixture.documentId),
@@ -146,7 +144,7 @@ const server = http.createServer((req, res) => {
         apiKey: s.settings.apiKey, voiceKey: sessionStorage.getItem('rphub_wechat_voice_key'), theme: window.RPHubTheme.current };
     }, fixture);
     assert.deepEqual(recovered.names, ['角色甲', '角色乙']); assert.equal(recovered.chat, '角色原文');
-    assert.equal(recovered.memory, '保留的总结'); assert.ok(recovered.timeline.includes('微信原文'));
+    assert.ok(recovered.timeline.includes('微信原文'));
     assert.equal(recovered.alt, '分支剧情'); assert.equal(recovered.other, '乙的聊天');
     assert.ok(recovered.imageBytes > 0); assert.equal(recovered.voice, 'VOICE-ORIGINAL');
     assert.equal(recovered.document, '# 测试文件\n文档原文要完整保存'); assert.equal(recovered.notes.summary, '已读笔记');

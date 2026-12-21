@@ -21,7 +21,7 @@
 | 消息合并 | `app/25-wechat.js:1054`；相邻同 role 合并，普通保留最近 30 个合并块 | 群聊两个 NPC 都是 assistant，必须按会话、真实发言人、时间和类型合并 |
 | 微信回灌 RP | `app/25-wechat.js:1099`；按 rpIndex 插入，NPC 姓名取当前卡 | 用 eventId 与人物身份关联，不能把林晚消息标为苏祈雪 |
 | RP 回灌微信 | `app/25-wechat.js:707`；保留的 RP 原文背景配合来源/知情提示，每段及总体窗口仍有裁剪 | NPC 镜头中的秘密当前仍可进入模型；未来按角色观察筛选 |
-| 记忆与提要 | `app/16-memory-extraction.js:113`、`:187`、`:585`；`app/26-recap.js:24`、`:246` | 当前按角色 scope 生成整份摘要，没有每个 NPC 的认知访问边界 |
+| 提要 | `app/26-recap.js`（旧 `16-memory-extraction.js`/`19-memory-batch.js` 已删除） | 当前按角色 scope 生成分段提要，没有每个 NPC 的认知访问边界；世界模式另有独立 `world-memory.js` |
 | 原文检索 | `app/34-history-retrieval.js:13`、`:31`、`:66` | 可复用本轮读授权、revision/epoch 失效、4 次/12000 字符预算；搜索前必须新增 actor 过滤 |
 | 玩家决定权 | `assets/js/built-in-content.js:26`、`:65`；`docs/player-agency.md`、`rp-world-narrative.md` | 已有叙述/知情区分的提示词，应该提升为数据与运行时契约 |
 | 主动微信 | `app/25-wechat.js:2167`、`:2187`；当前角色→玩家，每轮一次，成功后交接 | 世界模式按实际发件人和收件会话发动作；仍保留玩家回应点 |

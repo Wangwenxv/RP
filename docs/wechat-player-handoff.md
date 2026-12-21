@@ -47,7 +47,7 @@
 八组离线回归共 **143 项通过**，玩家决定权浏览器模拟通过，无页面运行时错误。命令：
 
 ```powershell
-node --test tools/refactor/test-player-agency.cjs tools/refactor/test-wechat-silence.cjs tools/refactor/test-wechat-time.cjs tools/refactor/test-wechat-media.cjs tools/refactor/test-wechat-voice.cjs tools/refactor/test-wechat-documents.cjs tools/refactor/test-memory-recall.cjs tools/refactor/test-full-backup.cjs
+node --test tools/refactor/test-player-agency.cjs tools/refactor/test-wechat-silence.cjs tools/refactor/test-wechat-time.cjs tools/refactor/test-wechat-media.cjs tools/refactor/test-wechat-voice.cjs tools/refactor/test-wechat-documents.cjs tools/refactor/test-full-backup.cjs
 node tools/refactor/smoke-player-agency.cjs
 ```
 

@@ -71,7 +71,7 @@ node tools/refactor/live-rp-eval.mjs .refactor-tmp/rp-live-eval/reviewed/origina
 ## 本地验证
 
 ```powershell
-node --test tools/refactor/test-player-agency.cjs tools/refactor/test-wechat-silence.cjs tools/refactor/test-memory-recall.cjs
+node --test tools/refactor/test-player-agency.cjs tools/refactor/test-wechat-silence.cjs
 node tools/refactor/smoke-player-agency.cjs
 node tools/refactor/smoke-history-retrieval.cjs
 git diff --check

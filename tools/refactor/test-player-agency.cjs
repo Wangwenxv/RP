@@ -19,13 +19,12 @@ function harness() {
   c.BUILTIN_PROMPTS = c.window.RPHubBuiltinContent.prompts;
   c.window.RPHubUtils = { parseCot: c.parseCot };
   const s = { currentCharacter: { value: { uuid: 'fixture', name: '林晚' } }, user: { name: '阿伟' },
-    memorySettings: { classicModel: 'summary-fixture' }, settings: { apiUrl: 'https://mock.local', apiKey: 'fixture', model: 'chat-fixture', storyRecapKeepTurns: 0 },
-    chatHistory: { value: [] }, classicMemories: { value: [] }, wechatTimeline: { value: [] },
+    settings: { apiUrl: 'https://mock.local', apiKey: 'fixture', model: 'chat-fixture', storyRecapKeepTurns: 0 },
+    chatHistory: { value: [] }, wechatTimeline: { value: [] },
     isConversationBusy: { value: false }, getCurrentStoryBranchScopeId: () => 'fixture', showToast: (...args) => toasts.push(args),
     stripNextResponsePrompt: text => text, stripUiTemplateContextInjection: text => text, stripDisabledImageGenContext: text => text,
     requestTrackedChatCompletion: async options => { requests.push(plain({ ...options, signal: undefined })); return { content: '核对后的总结' }; }
   };
-  vm.runInContext(read('app/16-memory-extraction.js'), c); c.window.RPHubAppSections.memoryExtraction(s);
   return { c, s, requests, stored, toasts, p: c.BUILTIN_PROMPTS, async recap() {
     vm.runInContext(read('app/26-recap.js'), c); c.window.RPHubAppSections.recap(s);
     await new Promise(resolve => setImmediate(resolve));
@@ -54,9 +53,9 @@ test('缺少system的请求也有本体边界；微信明确你是AI角色、对
   const messages = p.appendPlayerAgencyPrompt([{ role: 'user', content: '继续' }]);
   assert.equal(messages[0].role, 'system');
   const wx = c.window.RPHubWeChatProtocol.buildSystemPrompt('插画师', {
-    userName: '阿伟', characterName: '林晚', presetRules: '自主推进', memory: '阿伟想去图书馆' });
-  assert.match(wx, /微信中的“你”指AI角色，“对方”才是玩家/);
-  assert.ok(wx.indexOf('<player_agency>') > wx.indexOf('【长期记忆】'));
+    userName: '阿伟', characterName: '林晚', presetRules: '自主推进' });
+  assert.match(wx, /【扮演分工】玩家是「阿伟」/);
+  assert.match(wx, /微信中的“你”指「林晚」，“对方”是「阿伟」/);
   assert.equal((wx.match(/<player_agency>/g) || []).length, 1);
 });
 
@@ -69,7 +68,8 @@ test('RP具名规则集中到system，玩家输入和原生工具续写保持原
   assert.deepEqual(plain(source), before);
   assert.deepEqual(plain(result.slice(2)), before.slice(2));
   assert.deepEqual(plain(result[1]), before[1]);
-  assert.match(result[0].content, /玩家是「陈璃」，AI扮演「苏祈雪」/);
+  assert.match(result[0].content, /玩家是「陈璃」/);
+  assert.match(result[0].content, /你扮演角色卡里的「苏祈雪」/);
   assert.deepEqual(plain(result[1]._sourceIndexes), [3]);
   assert.match(result[0].content, /不得输出以「陈璃」为发送者的新微信/);
   const repeated = p.appendPlayerAgencyPrompt(result, { userName: '陈璃', characterName: '苏祈雪', includeTurnReminder: true });
@@ -102,47 +102,6 @@ test('发送者边界区分玩家草稿、玩家明确发送与角色发送指�
   const wx = p.buildPlayerAgencyPrompt({ userName: '陈璃', characterName: '苏祈雪', channel: 'wechat' });
   assert.match(wx, /当前微信回复只生成「苏祈雪」发给「陈璃」的消息/);
   assert.ok(!wx.includes('本轮未提供角色发送工具'), '被动微信仍用回复协议，不要求RP发送工具');
-});
-
-test('用户报告的陈璃代发样例作为AI素材核对，不能单凭姓名气泡存成已发送或已读', async () => {
-  const { s, requests } = harness(); s.user.name = '陈璃'; s.currentCharacter.value.name = '苏祈雪';
-  await s.requestClassicMemorySummary({ turn: 1, contextTurns: [{ turn: 1, isTarget: true,
-    userContent: '我还在实验室，暂时没决定去哪，也没发微信。',
-    assistantContent: '陈璃走出实验楼，掏出手机。陈璃：收拾完了。晚上集训，你吃饭没？他又追加一句，消息发出去，变成了已读。' }] });
-  const prompt = requests[0].messages[0].content;
-  assert.match(prompt, /用户角色名：陈璃。AI角色名：苏祈雪/);
-  assert.match(prompt, /没有玩家原输入或明确授权支持时不能记成玩家已发送/);
-  assert.match(prompt, /虚构的送达\/已读记成事实/);
-  assert.match(requests[0].messages[1].content, /【玩家原输入】\n我还在实验室/);
-  assert.match(requests[0].messages[2].content, /【AI叙述｜玩家行为需核对原输入】\n陈璃走出实验楼/);
-});
-
-test('逐轮总结真实请求区分玩家原输入与AI叙述，历史背景仍非目标', async () => {
-  const { s, requests } = harness();
-  await s.requestClassicMemorySummary({ turn: 2, contextTurns: [
-    { turn: 1, isTarget: false, userContent: '我不想去', assistantContent: '角色提出邀请' },
-    { turn: 2, isTarget: true, userContent: '我还在考虑', assistantContent: '阿伟答应并出门' }
-  ] });
-  const { messages } = requests[0];
-  assert.match(messages[0].content, /AI单方面写出的玩家选择或行动不能/);
-  assert.match(messages[0].content, /玩家想发给角色的台词不能总结成角色主动发给玩家/);
-  assert.match(messages[1].content, /历史背景：仅供理解/);
-  assert.match(messages[3].content, /唯一总结目标｜第 2 轮】\n【玩家原输入】\n我还在考虑/);
-  assert.match(messages[4].content, /【AI叙述｜玩家行为需核对原输入】\n阿伟答应并出门/);
-  assert.equal(requests[0].temperature, 0.2);
-});
-
-test('二次压缩携带原输入核对旧代写，不把缺失来源当成确认', async () => {
-  const { s, requests } = harness();
-  await s.requestClassicSecondarySummary([
-    { turn: 2, summary: '阿伟接受邀请', sourceUserText: '' },
-    { turn: 1, summary: '阿伟出门', sourceUserText: '我想去，但还没决定' }
-  ]);
-  const { messages } = requests[0];
-  assert.match(messages[0].content, /不得压缩成决定、执行或到达/);
-  assert.ok(messages[1].content.indexOf('第 1 轮') < messages[1].content.indexOf('第 2 轮'));
-  assert.match(messages[1].content, /【玩家原输入｜仅供核对该轮总结】\n我想去，但还没决定/);
-  assert.match(messages[1].content, /【玩家原输入缺失｜来源不清的玩家决定保持未确认】/);
 });
 
 test('RP与微信混合提要保留身份、时间顺序与未决状态约束，保留窗口同样带来源', async () => {
@@ -194,27 +153,6 @@ test('RP与微信混合提要保留身份、时间顺序与未决状态约束，
   ]).length, 2);
 });
 
-test('开启逐轮记忆后，前情提要仍读完整正文而不是替换后的总结；已有提要也不会让原文目标变成旧总结', async () => {
-  const h = harness(), { s, requests } = h;
-  s.memorySettings.enabled = true;
-  s.chatHistory.value = [{ role: 'user', content: '我只借蓝色钥匙，周五还，没有答应留宿。' }, { role: 'assistant', content: '钥匙编号 K731。\n\n位置：第三层抽屉。' }];
-  s.classicMemories.value = [{ turn: 1, summary: 'MEMORY_SHORT 只是借钥匙' }];
-  s.buildConversationTurnSnapshot = () => ({ turns: [{ turn: 1, sourceIndexes: [0, 1] }] });
-  await h.recap(); s.storyRecap.value = { text: 'OLD_RECAP 钥匙事件', coversThroughTurn: 0, coversWechatCount: 0 };
-  await s.runStoryRecap();
-  const material = requests[0].messages.find(message => message.content.includes('【RP玩家原输入'));
-  assert.match(material.content, /编号 K731。\n\n位置：第三层抽屉/);
-  assert.match(material.content, /没有答应留宿/); assert.doesNotMatch(material.content, /MEMORY_SHORT/);
-  assert.ok(requests[0].messages.every(message => !message.content.includes('OLD_RECAP')));
-  assert.equal(requests[0].requestLabel, 'RP/微信前情提要');
-  assert.equal(requests[0].model, 'chat-fixture');
-  const prompt = requests[0].messages[0].content;
-  assert.match(prompt, /同一天的 RP 和微信写在同一条里/);
-  assert.match(prompt, /YYYY\.MM\.DD[\s\S]*线索：[\s\S]*按当天的场景分段写详细正文/);
-  assert.match(prompt, /下周办比赛、两人自由组队、可跨专业和跨年级、下节课登记/);
-  assert.match(prompt, /每天的篇幅随当天的信息量增长，无固定字数目标/);
-});
-
 test('日条目压缩提供 RP 时标和微信剧情时间，跨日保留顺序，现实时间与正文里的计划不当作日期', async () => {
   const h = harness(), { s, requests } = h;
   const time = h.c.window.RPHubWeChatTime;
@@ -243,7 +181,6 @@ test('日条目压缩提供 RP 时标和微信剧情时间，跨日保留顺序�
 
 test('独立压缩模型完整保存长提要，输出截断或被过滤时保留原提要和覆盖范围', async () => {
   const h = harness(), { s, stored, toasts } = h;
-  s.memorySettings.classicModel = '';
   s.settings.storyRecapModel = 'recap-fixture';
   s.chatHistory.value = [{ role: 'user', content: '旧约定' }, { role: 'assistant', content: '旧回应' }];
   s.buildConversationTurnSnapshot = () => ({ turns: [{ turn: 1, sourceIndexes: [0, 1] }] });
@@ -273,20 +210,8 @@ test('独立压缩模型完整保存长提要，输出截断或被过滤时保�
   }
 });
 
-test('增强召回不重复注入当前上下文中已经存在的同一总结，相关候选仍附来源且不改原消息', () => {
-  const h = harness(); vm.runInContext(read('data-services.js'), h.c);
-  const input = [{ role: 'assistant', content: '已有总结' }, { role: 'user', content: '想核对旧事' }], before = plain(input);
-  const result = h.c.window.RPHubContextUtils.appendEnhancedMemoryRecall(input, [
-    { turn: 1, summary: '已有总结', sourceUserText: '旧输入', score: 1 },
-    { turn: 2, summary: '其他候选', sourceUserText: '还没决定', score: 0.6 }]);
-  assert.deepEqual(plain(input), before);
-  assert.equal((JSON.stringify(result).match(/已有总结/g) || []).length, 1);
-  assert.match(result[1].content, /其他候选/); assert.match(result[1].content, /高相关度.*事实证明/);
-});
-
 test('自动压缩按输入 Token 触发，只发送新增原文并追加提要段', async () => {
   const h = harness(), { s, requests, stored } = h;
-  s.memorySettings.classicModel = '';
   s.chatHistory.value = [
     { role: 'user', content: '旧原文Ａ' }, { role: 'assistant', content: '旧回应Ａ' },
     { role: 'user', content: '新增原文Ｂ' }, { role: 'assistant', content: '新增回应Ｂ' }
@@ -331,7 +256,8 @@ test('按统一时间线留出最近三轮，微信连发算一轮，掠过切�
     rp(2), wx('user', '新微信甲'), wx('user', '同轮连发'), wx('assistant', '同轮回复'), rp(3), rp(4), rp(5),
     wx('user', '新微信乙'), wx('assistant', '新微信乙回复')];
   await h.recap();
-  s.settings.storyRecapKeepTurns = 3;
+  // 一次 RP 与紧随其后的微信往来合并为一轮；保留 2 轮即压缩第 1 轮。
+  s.settings.storyRecapKeepTurns = 2;
   await s.runStoryRecap();
   assert.equal(s.storyRecap.value.coversThroughTurn, 1);
   assert.equal(s.storyRecap.value.coversWechatCount, 2);
@@ -342,7 +268,7 @@ test('按统一时间线留出最近三轮，微信连发算一轮，掠过切�
   s.settings.storyRecapKeepTurns = 1;
   s.settings.autoRecapTokenLimit = 100;
   await s.maybeRunAutomaticStoryRecap({ inputTokens: 200 });
-  assert.equal(s.storyRecap.value.coversThroughTurn, 3);
+  assert.equal(s.storyRecap.value.coversThroughTurn, 2);
   assert.equal(s.storyRecap.value.coversWechatCount, 5);
   const increment = requests[1].messages[1].content;
   assert.match(increment, /RP正文3[\s\S]+新微信甲[\s\S]+同轮连发[\s\S]+同轮回复[\s\S]+RP正文4/);
@@ -421,13 +347,11 @@ test('载入旧分段存档时以最后保留段修正过期的顶层切点', as
 
 test('剧情规划不再要求推断玩家真实需求，变量更新同样要求行动来源', () => {
   const { c, p } = harness();
-  for (const memoryEnabled of [false, true]) {
-    const cot = c.window.RPHubBuiltinPresets.buildCotPresetContent({ memoryEnabled, uiTemplateAnalysisEnabled: true });
-    assert.ok(!cot.includes('最新输入里的潜台词、情绪和真实需求'));
-    assert.match(cot, /明确言行、意向、假设、问题与拒绝分开/);
-    assert.match(cot, /未表达的意图保持未知/);
-    assert.match(cot, /只设计回应点，不提前写出结果/);
-  }
+  const cot = c.window.RPHubBuiltinPresets.buildCotPresetContent({ uiTemplateAnalysisEnabled: true });
+  assert.ok(!cot.includes('最新输入里的潜台词、情绪和真实需求'));
+  assert.match(cot, /明确言行、意向、假设、问题与拒绝分开/);
+  assert.match(cot, /未表达的意图保持未知/);
+  assert.match(cot, /只设计回应点，不提前写出结果/);
   const variables = p.buildUiTemplateAnalysisSystemPrompt({ userName: '阿伟' });
   assert.match(variables, /涉及玩家决定、移动、态度或心理的变量必须有玩家原输入/);
 });
@@ -442,22 +366,17 @@ test('RP可叙述分开的NPC生活和主动联系，但读者视角不向人物
   assert.match(rp[0].content, /不预设玩家答应、出发、援助或成功/);
   assert.match(rp[0].content, /独立NPC片段可以有完整过程/);
   assert.equal(rp[1].content, '我在实验室继续训练，我们各自忙自己的事。');
-  for (const summary of [
-    p.buildClassicSummarySystemPrompt({ userName: '陈璃', characterName: '苏祈雪' }),
-    p.buildClassicSecondarySummaryPrompt({ userName: '陈璃', characterName: '苏祈雪', startTurn: 1, endTurn: 3 }),
-    p.buildStoryRecapSystemPrompt({ userName: '陈璃', characterName: '苏祈雪' })
-  ]) {
-    assert.match(summary, /玩家不在场不等于没有发生/);
-    assert.match(summary, /不能把压缩摘要写成所有人物共有的记忆/);
-  }
+  const summary = p.buildStoryRecapSystemPrompt({ userName: '陈璃', characterName: '苏祈雪' });
+  assert.match(summary, /玩家不在场不等于没有发生/);
+  assert.match(summary, /不能把压缩摘要写成所有人物共有的记忆/);
   const wx = c.window.RPHubWeChatProtocol.buildSystemPrompt('苏祈雪', { userName: '陈璃', characterName: '苏祈雪' });
   assert.ok(!wx.includes('<rp_narrative_scope>'), 'RP的世界叙述不进入微信JSON角色口吻');
-  assert.match(wx, /只能输出AI角色的消息/);
+  assert.match(wx, /只输出「苏祈雪」发给对方的消息/);
 });
 
 test('COT与人称预设允许NPC场景切换，去用户中心化不把主角色固定为中心', () => {
   const { c, p } = harness(), presets = c.window.RPHubBuiltinPresets.managedPresets;
-  const cot = c.window.RPHubBuiltinPresets.buildCotPresetContent({ memoryEnabled: true, uiTemplateAnalysisEnabled: false });
+  const cot = c.window.RPHubBuiltinPresets.buildCotPresetContent({ uiTemplateAnalysisEnabled: false });
   assert.match(cot, /无须玩家回应时允许完整展开NPC片段/);
   assert.match(cot, /读者看见不等于人物知道/);
   assert.match(presets.deUserCentric.content, /\{\{char\}\} 也不是固定叙事中心/);
@@ -488,13 +407,11 @@ test('分线更新默认转NPC镜头，保留直接互动和明确代写的边�
 
 test('COT和固定准备对话都选择非玩家场景，不再把最近玩家事件当成自动续写流程', () => {
   const { c } = harness(), builtin = c.window.RPHubBuiltinPresets;
-  for (const memoryEnabled of [false, true]) {
-    const cot = builtin.buildCotPresetContent({ memoryEnabled, uiTemplateAnalysisEnabled: true, storyPanelsEnabled: true });
-    assert.match(cot, /“玩家独立线更新”“与NPC直接互动”还是“明确委托代写”/);
-    assert.match(cot, /默认选择 \{\{char\}\} 或其他NPC的独立场景/);
-    assert.match(cot, /除明确委托代写的范围外/);
-    assert.match(cot, /区分RP当面台词与真实微信记录/);
-  }
+  const cot = builtin.buildCotPresetContent({ uiTemplateAnalysisEnabled: true, storyPanelsEnabled: true });
+  assert.match(cot, /“玩家独立线更新”“与NPC直接互动”还是“明确委托代写”/);
+  assert.match(cot, /默认选择 \{\{char\}\} 或其他NPC的独立场景/);
+  assert.match(cot, /除明确委托代写的范围外/);
+  assert.match(cot, /区分RP当面台词与真实微信记录/);
   const ready = builtin.corePresets.find(preset => preset.name === '破限预注入 · AI 2').content;
   for (const prefillEnabled of [false, true]) {
     const prompt = builtin.buildCotPresetContent({ prefillPhase: 2, prefillEnabled, prefillBaseContent: ready });
@@ -613,4 +530,106 @@ test('实际工具运行时把输出协议追加到system，保留玩家图文�
   assert.match(result[0].content, /output_reply/);
   assert.equal((result[0].content.match(/唯一文风规则/g) || []).length, 1);
   assert.deepEqual(plain(s.appendResponseProtocolPrompt(result, { cotEnabled: true })), plain(result));
+});
+
+test('代控开关默认允许主角色和NPC、不替玩家，并归一化缺失或异常值', () => {
+  const { p } = harness();
+  assert.deepEqual(plain(p.normalizePlayerAgencyControls()), { mainCharacter: true, user: false, npc: true });
+  assert.deepEqual(plain(p.normalizePlayerAgencyControls({ mainCharacter: false, user: true, npc: false })),
+    { mainCharacter: false, user: true, npc: false });
+  assert.deepEqual(plain(p.normalizePlayerAgencyControls({ mainCharacter: 'no', user: 'yes', npc: 0 })),
+    { mainCharacter: true, user: false, npc: true });
+});
+
+test('默认提示词直接陈述扮演分工，不替玩家做决定，也不出现开关元说明', () => {
+  const { p } = harness();
+  const prompt = p.buildPlayerAgencyPrompt({ userName: '阿伟', characterName: '林晚' });
+  assert.match(prompt, /【扮演分工】玩家是「阿伟」。你扮演角色卡里的「林晚」，也扮演故事中出现的其他人物。/);
+  assert.match(prompt, /「林晚」的台词、行动、选择和心理由你描写。/);
+  assert.match(prompt, /其他非玩家角色（NPC）的台词、行动、选择和心理也由你描写/);
+  assert.match(prompt, /不要替「阿伟」说话、做决定、行动或描写心理。/);
+  assert.doesNotMatch(prompt, /控制已开启|控制已关闭|代控已开启|代控已关闭|主角色代控|NPC代控|玩家控制权/);
+  assert.doesNotMatch(prompt, /以这里的扮演分工为准/);
+});
+
+test('关闭主角色代控或NPC代控时改为只承接既定言行', () => {
+  const { p } = harness();
+  const noMain = p.buildPlayerAgencyPrompt({ userName: '阿伟', characterName: '林晚',
+    agencyControls: { mainCharacter: false, user: false, npc: true } });
+  assert.match(noMain, /不要替「林晚」做决定、行动、说话或描写心理/);
+  assert.match(noMain, /你扮演角色卡里的「林晚」，也扮演故事中出现的其他人物。/);
+  assert.match(noMain, /以这里的扮演分工为准/);
+
+  const noNpc = p.buildPlayerAgencyPrompt({ userName: '阿伟', characterName: '林晚',
+    agencyControls: { mainCharacter: true, user: false, npc: false } });
+  assert.match(noNpc, /你扮演角色卡里的「林晚」。/);
+  assert.doesNotMatch(noNpc, /也扮演故事中出现的其他人物/);
+  assert.match(noNpc, /不要替其他NPC做决定、行动、说话或描写心理/);
+  assert.match(noNpc, /其他角色只承接已经写明的言行及其客观结果，不替他们新增决定或行动。/);
+  assert.match(noNpc, /叙述者只描写已经明确发生的NPC行为和客观结果/);
+  assert.match(noNpc, /以这里的扮演分工为准/);
+});
+
+test('允许替玩家补写时移除禁代写规则，任务说明和微信也按同一开关生成', () => {
+  const { c, p } = harness();
+  const allow = { mainCharacter: true, user: true, npc: true };
+  const prompt = p.buildPlayerAgencyPrompt({ userName: '阿伟', characterName: '林晚', agencyControls: allow });
+  assert.match(prompt, /本卡允许你在需要时替「阿伟」补写台词、决定、动作和心理/);
+  assert.doesNotMatch(prompt, /不要替「阿伟」说话/);
+  assert.doesNotMatch(prompt, /玩家明确要求代写、托管/);
+  assert.match(prompt, /不要伪造「阿伟」已发送的微信/);
+  assert.match(prompt, /以这里的扮演分工为准/);
+
+  const task = p.buildRpTurnTaskPrompt({ userName: '阿伟', characterName: '林晚', agencyControls: allow });
+  assert.match(task, /你可以按剧情自然补写「阿伟」的后续/);
+  assert.doesNotMatch(task, /若结尾明确向NPC提问/);
+
+  const defaultTask = p.buildRpTurnTaskPrompt({ userName: '阿伟', characterName: '林晚' });
+  assert.match(defaultTask, /若结尾明确向NPC提问或实施需要反馈的动作/);
+
+  const wx = c.window.RPHubWeChatProtocol.buildSystemPrompt('人设', {
+    userName: '阿伟', characterName: '林晚', agencyControls: allow });
+  assert.match(wx, /本卡允许你在需要时替「阿伟」补写台词、决定、动作和心理/);
+  assert.doesNotMatch(wx, /不要替「阿伟」说话/);
+});
+
+test('前情提要默认保留一轮，一次RP和紧随其后的微信合并计轮', async () => {
+  const h = harness(), { s, requests } = h;
+  s.settings.storyRecapKeepTurns = 1;
+  const setTurns = count => {
+    s.chatHistory.value = Array.from({ length: count * 2 }, (_, index) => ({
+      role: index % 2 ? 'assistant' : 'user', content: `RP${Math.floor(index / 2) + 1}`
+    }));
+    s.buildConversationTurnSnapshot = () => ({ turns: Array.from({ length: count }, (_, index) => ({ turn: index + 1, sourceIndexes: [index * 2, index * 2 + 1] })) });
+  };
+  setTurns(2);
+  const timeline = [];
+  const appendTurn = n => {
+    timeline.push({ channel: 'rp', rpIndex: (n - 1) * 2 }, { channel: 'rp', rpIndex: (n - 1) * 2 + 1 },
+      { channel: 'wechat', role: 'user', content: `WX${n}问` }, { channel: 'wechat', role: 'assistant', content: `WX${n}答` });
+  };
+  appendTurn(1); appendTurn(2);
+  s.wechatTimeline.value = timeline;
+  await h.recap();
+  await s.runStoryRecap();
+  assert.equal(s.storyRecap.value.coversThroughTurn, 1);
+  assert.equal(s.storyRecap.value.coversWechatCount, 2);
+  let material = requests.at(-1).messages[1].content;
+  assert.match(material, /RP1[\s\S]+WX1问[\s\S]+WX1答/);
+  assert.doesNotMatch(material, /RP2|WX2/);
+
+  setTurns(4);
+  appendTurn(3); appendTurn(4);
+  s.wechatTimeline.value = timeline;
+  await s.runStoryRecap();
+  assert.equal(s.storyRecap.value.coversThroughTurn, 3);
+  assert.equal(s.storyRecap.value.coversWechatCount, 6);
+  material = requests.at(-1).messages[1].content;
+  assert.match(material, /RP2[\s\S]+WX2问[\s\S]+WX2答[\s\S]+RP3[\s\S]+WX3问[\s\S]+WX3答/);
+  assert.doesNotMatch(material, /RP1|WX1|RP4|WX4/);
+  assert.equal(s.buildStoryRecapMessages().length, 2, '两次压缩各留一段提要，保留轮次未被压入');
+  const segments = s.storyRecap.value.segments;
+  assert.equal(segments[0].coversThroughTurn, 1);
+  assert.equal(segments[1].fromTurn, 1);
+  assert.equal(segments[1].coversThroughTurn, 3);
 });

@@ -66,7 +66,7 @@
             model: DEFAULT_API_CONFIG.qualityModel,
             contextSize: MAX_CONTEXT_SIZE,
             storyRecapModel: '',
-            storyRecapKeepTurns: 4,
+            storyRecapKeepTurns: 1,
             autoRecapTokenLimit: 0,
             temperature: 1.0,
             reasoningEffort: '',
