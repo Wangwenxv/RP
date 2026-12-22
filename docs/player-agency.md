@@ -47,11 +47,11 @@ RP 使用 `appendPlayerAgencyPrompt(..., { includeTurnReminder: true })` 在最�
 
 入口：角色管理 → 编辑角色 → 「代控」标签页（`assets/js/ui-components.js` 的 `CharacterEditorModal`，`tabs` 增加 `agency`，三个开关调用 `setAgencyControl`）。新建角色在 `20-character-crud.js` 写入默认值，保存时经 `normalizePlayerAgencyControls` 归一化；旧角色缺字段时按默认值解释（`{ mainCharacter: true, user: false, npc: true }`）。
 
-开关同时作用于 RP 与微信请求：`15-generate.js` 从 `currentCharacter.agencyControls` 归一化后传给 `appendPlayerAgencyPrompt` 与 `appendRpTurnTaskPrompt`；`25-wechat.js` 的 `buildWechatSystemPrompt` 把 `char.agencyControls` 传给 `wechat-protocol.js` 的 `buildSystemPrompt`。
+开关同时作用于 RP 与微信请求：`15-generate.js` 从 `currentCharacter.agencyControls` 归一化后传给 `appendPlayerAgencyPrompt` 与 `appendRpTurnTaskPrompt`（后者同时传入本轮实际可用的微信工具名）；`25-wechat.js` 的 `buildWechatSystemPrompt` 把 `char.agencyControls` 传给 `wechat-protocol.js` 的 `buildSystemPrompt`。
 
 当 `user` 打开（允许替玩家补写）时，`15-generate.js` 还会：
 - 过滤内置的「防抢话」预设（它与允许补写冲突）；
-- 用 `softenUserAgencyPreset` 软化「去User中心化」预设中与“可替玩家补写”直接冲突的句子，其余文案保持原样。
+- 用 `adaptPresetForAgency` 改写发送副本里与“可替玩家补写”冲突的句子（破限、破限预注入、去User中心化、文风、活人感、人称、NSFW增强等），其余文案与已保存预设保持原样。
 
 ## 当前行为与提示词口吻
 
@@ -64,7 +64,7 @@ RP 使用 `appendPlayerAgencyPrompt(..., { includeTurnReminder: true })` 在最�
 不要替「陈璃」说话、做决定、行动或描写心理。
 ```
 
-三个开关各自只切换对应一句的表述（允许描写 / 不要替其决定、行动、说话或描写心理）。仅当配置偏离默认值时，末尾才追加一句“如果其他预设或规则与上面的扮演分工不一致，以这里的扮演分工为准”。
+三个开关各自只切换对应一句的表述（允许描写 / 不要替其决定、行动、说话或描写心理）。关闭主角色代控时，RP 的开头改为“你扮演故事中出现的其他人物；角色卡里的「苏祈雪」不由你决定、行动、说话或描写心理”，不再同时声称扮演并禁止替其说话。仅当配置偏离默认值时，末尾才追加一句“如果其他预设、COT、工具提示或规则与上面的扮演分工不一致，以这里的扮演分工为准”。
 
 保留的玩家边界规则（`user` 关闭时）：
 
@@ -76,9 +76,15 @@ RP 使用 `appendPlayerAgencyPrompt(..., { includeTurnReminder: true })` 在最�
 6. 玩家明确要求代写或托管仍可使用，但限于明确范围与期限；普通“继续”、要求更多字数和功能开关不会自动成为授权。
 7. 允许少量推进和短回复，不设每轮最低篇幅或进展指标。玩家的新微信与台词不能因为恋爱惯例、NPC期待或推理而出现。
 
-`user` 打开时，第 1–4 条替换为“玩家明确写出的内容仍是既定事实；补写玩家时保持人物、地点、时间和因果连贯，不随意改写玩家已经表达的意思”，并允许补写玩家回应与行动，但仍禁止伪造玩家已发送的微信或把草稿写成已发送。
+`user` 打开时，第 1–4 条替换为“玩家明确写出的内容仍是既定事实；补写玩家时保持人物、地点、时间和因果连贯，不随意改写玩家已经表达的意思”，并允许补写玩家回应与行动，但仍禁止伪造玩家已发送的微信或把草稿写成已发送。微信通道仍只输出角色发给对方的消息，所以微信分支不会声称可以替玩家补写台词或消息。
 
-`<rp_narrative_scope>` 与 `<rp_turn_task>` 也随开关分支：`npc` 关闭时只承接已写明的 NPC 言行与客观结果；`user` 打开时不再要求“停在玩家决定点”，而是允许补写玩家后续或把镜头交给其他人物。
+`<rp_narrative_scope>` 与 `<rp_turn_task>` 的每一句都随三个开关分支，并区分本轮是否真的提供了主动微信工具：
+- `npc` 关闭时，叙事范围不再默认转入“其他NPC的独立场景”或“写她与朋友相处”，任务说明只要求写主角色自己的回应，也不再宣称 NPC 可以自主发起联系或写 NPC 新事情；预设里“默认接到 {{char}} 或其他NPC”“默认选择 {{char}} 或其他NPC的独立场景”等句会被改写。
+- 主角色代控关闭时，叙事范围不要求从主角色场景开始、不把主角色当可扮演对象，任务说明只写其他 NPC 或已写明的客观结果；工具提示与发送者边界也注明不主动代角色发起微信联系（玩家明确指定发送除外）。
+- 两者都关闭时，提示词只承接已写明言行与客观结果，不新增任何角色的行动、对白或心理。
+- `user` 打开时不再要求“停在玩家决定点”，允许补写玩家后续或把镜头交给其他可扮演人物；同时修正了此前“联系后的回应点”分支里未解析的 `${player}` 占位符。
+- 本轮未提供主动微信工具时，任务说明与叙事范围明确写“停在准备联系处、不能写成已发送或伪造调用”，不再要求“原生调用一次后结束”。
+- 开场分析、COT/预填充分析、地理提示与位置提示、主动工具说明也读取同一组开关；COT 在每次请求按当前角色的代控开关重新生成，不沿用旧存档里的默认文案。
 
 微信明确“你”指 AI 角色、“对方”指玩家，玩家姓名从真实用户设置传入。JSON、表情、沉默、媒体与发送时间协议保持原有行为。
 
@@ -86,14 +92,15 @@ RP 使用 `appendPlayerAgencyPrompt(..., { includeTurnReminder: true })` 在最�
 
 | 文件 | 责任 |
 | --- | --- |
-| `assets/js/built-in-content.js` | `normalizePlayerAgencyControls`；`buildPlayerAgencyPrompt` 与 `appendPlayerAgencyPrompt`；按开关分支的 `buildRpNarrativeScopePrompt` / `buildRpTurnTaskPrompt`；COT、下一轮提醒、防抢话、去用户中心化规则 |
-| `assets/js/app/15-generate.js` | 读取 `agencyControls`；允许替玩家补写时过滤防抢话、软化去User中心化；移除DeepSeek最低700字与普通历史最近两轮旧分析回灌；在正则、微信回灌、地理及原生工具上下文完成后追加系统约束和本轮任务，再生成上下文查看器与 API 请求 |
+| `assets/js/built-in-content.js` | `normalizePlayerAgencyControls`；`adaptPresetForAgency`；`buildPlayerAgencyPrompt` 与 `appendPlayerAgencyPrompt`；按开关分支的 `buildRpNarrativeScopePrompt` / `buildRpTurnTaskPrompt` / `buildHistorySourceBoundaryPrompt` / `buildOpeningAnalysisContent` / `buildActiveToolSystemPrompt` / `buildCotPresetContent`；防抢话、去用户中心化等预设规则 |
+| `assets/js/app/15-generate.js` | 读取 `agencyControls`；过滤防抢话并调用 `adaptPresetForAgency` 改写预设发送副本；按当前开关重建 COT；移除DeepSeek最低700字与普通历史最近两轮旧分析回灌；在正则、微信回灌、地理及原生工具上下文完成后追加系统约束和本轮任务（含微信工具名），再生成上下文查看器与 API 请求 |
+| `assets/js/app/14-tools-runtime.js` | 将 `agencyControls` 传入工具系统提示；关闭主角色代控时，主动微信提醒只响应玩家明确指定，不代角色主动联系 |
 | `assets/js/wechat-protocol.js` | 在微信系统提示中追加共享约束，保留原收尾提醒在末尾；依赖 `built-in-content.js` 先加载 |
 | `assets/js/app/25-wechat.js` | 将玩家姓名与 `agencyControls` 传入微信协议；原工具循环一直保留该系统提示 |
 | `assets/js/app/20-character-crud.js` | 新建角色写入默认 `agencyControls`，保存时归一化 |
 | `assets/js/ui-components.js` | 角色编辑器「代控」标签页与三个开关 |
 | `assets/js/app/26-recap.js` | RP 素材及保留原文窗口增加玩家/AI来源与姓名，保持原统一时间线顺序；微信原发送者与时间标记继续保留 |
-| `assets/js/app/30-geography.js` | 明确路线与生活惯例只是信息，不能据此替玩家安排、执行行程 |
+| `assets/js/app/30-geography.js` | 明确路线与生活惯例只是信息，不能据此替玩家安排、执行行程；按代控开关改写“决定自己的行程 / 玩家位置由玩家决定”等句 |
 
 RP 约束拼到现有第一条 system 消息末尾，不改变普通消息顺序、`tool_call_id`、原生工具签名或来源元数据。每次 `generateResponse` 重新组装一次；工具续写也经过同一入口。不要在用户正则之前注入，也不要把它降级成可选 COT 内容。
 
@@ -121,6 +128,8 @@ node tools/refactor/smoke-player-agency.cjs
 ```
 
 2026-12-21 离线回归 `test-player-agency.cjs` 27/27 通过：覆盖默认代控配置、提示词直接陈述扮演分工且无“已开启/关闭”元说明、关闭主角色/NPC 代控、允许替玩家补写、前情提要默认保留一轮且 RP+微信合并计轮；并保留最终具名提醒与原生工具连续性、图片等多模态原件保留/不伪造用户回合、COT/人称/去用户中心化的一致性。
+
+2026-12-22 补充回归 `test-player-agency.cjs` 29/29 通过：新增覆盖本轮任务与叙事范围在 `npc`/主角色/玩家开关及微信工具可用性下的逐句分支、关闭 NPC 代控后不再出现“其他NPC独立场景/与朋友相处/NPC 可自主发起联系”、允许替玩家补写时不再残留未解析占位符，以及 `adaptPresetForAgency` 与 COT 对冲突句的改写（默认配置保持原文）。浏览器 `smoke-player-agency.cjs` 新增 `rp-npc-off` 场景，核对关闭 NPC 代控后的真实请求中任务、叙事范围、COT 与去User中心化预设表述一致；全量 Node 回归 558 通过，仅余既有的 2 项角色日记失败（苏祈雪卡改名/内容变化）。
 
 隔离 Edge + 假 API 的 `smoke-player-agency.cjs` 全部场景通过：COT 开/关、Gemini 工具正文模式、提要保留窗口、随机工具真实调用与续写、微信未选预设的实际发送、苏祈雪 v4 卡与旧卡的真实请求，以及玩家/角色身份、禁止代发与篇幅优先级进入实际 API。模拟用户正则删除旧约束后，最终 API 请求仍包含一份本体约束；工具调用 ID 与结果关联完整，无页面运行时错误。
 

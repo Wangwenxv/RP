@@ -50,15 +50,21 @@
         const shouldRequireActiveToolCall = (tools) => __s.getActiveToolAggressiveness() === 'force'
             && tools.some(tool => !isWechatActiveTool(tool));
         __s.shouldRequireActiveToolCall = shouldRequireActiveToolCall;
-        const getActiveToolInvocationReminder = (tools) => [
-            tools.every(isWechatActiveTool)
-                ? '主动微信由人物处境和意愿决定：只有能安全通信且想发送时才调用；没有条件或意愿时直接继续 RP 正文，不必调用工具。'
-                : __s.getActiveToolLatestUserReminder(),
-            tools.some(isWechatActiveTool)
-                ? `微信工具只执行「${__s.currentCharacter.value?.name || '角色'}」→「${__s.user?.name || '用户'}」的角色消息；玩家自己的草稿、想说的话或发送意图不触发角色代发。`
-                    + '玩家明确指定当前角色用微信给玩家发消息，或本轮剧情写到角色实际按下发送时，必须调用tool_wechat发送那条消息并结束本轮；门口、隔着门或同一建筑也可用微信。仅掏手机、考虑联系或给外卖商家发消息不触发。不要只在旁白写“发送了”而漏掉工具。'
-                : ''
-        ].filter(Boolean).join('\n');
+        const getActiveToolInvocationReminder = (tools) => {
+            const normalize = window.RPHubBuiltinContent?.prompts?.normalizePlayerAgencyControls;
+            const mainControlled = normalize ? normalize(__s.currentCharacter.value?.agencyControls).mainCharacter : true;
+            return [
+                tools.every(isWechatActiveTool)
+                    ? '主动微信由人物处境和意愿决定：只有能安全通信且想发送时才调用；没有条件或意愿时直接继续 RP 正文，不必调用工具。'
+                    : __s.getActiveToolLatestUserReminder(),
+                tools.some(isWechatActiveTool)
+                    ? `微信工具只执行「${__s.currentCharacter.value?.name || '角色'}」→「${__s.user?.name || '用户'}」的角色消息；玩家自己的草稿、想说的话或发送意图不触发角色代发。`
+                        + (mainControlled
+                            ? '玩家明确指定当前角色用微信给玩家发消息，或本轮剧情写到角色实际按下发送时，必须调用tool_wechat发送那条消息并结束本轮；门口、隔着门或同一建筑也可用微信。仅掏手机、考虑联系或给外卖商家发消息不触发。不要只在旁白写“发送了”而漏掉工具。'
+                            : '本轮不替角色做决定，只有玩家明确指定当前角色用微信给玩家发消息时，才调用tool_wechat发送那条消息并结束本轮；不主动代角色发起联系，也不要只在旁白写“发送了”而漏掉工具。')
+                    : ''
+            ].filter(Boolean).join('\n');
+        };
         __s.getActiveToolInvocationReminder = getActiveToolInvocationReminder;
         const buildActiveToolDefinitions = (tools) => tools.map(tool => tool === __s.rpImageActiveTool
             ? __s.rpImageViewTool : ({
@@ -128,7 +134,8 @@
                 aggressivenessLabel: tools.every(isWechatActiveTool) ? '按人物处境自主决定' : __s.getActiveToolAggressivenessLabel(),
                 maxRounds: ACTIVE_TOOL_MAX_AUTO_CONTINUE,
                 userName: __s.user?.name,
-                characterName: __s.currentCharacter.value?.name
+                characterName: __s.currentCharacter.value?.name,
+                agencyControls: __s.currentCharacter.value?.agencyControls
             });
         };
         __s.buildActiveToolSystemPrompt = buildActiveToolSystemPrompt;

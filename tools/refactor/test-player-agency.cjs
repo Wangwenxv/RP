@@ -557,7 +557,10 @@ test('关闭主角色代控或NPC代控时改为只承接既定言行', () => {
   const noMain = p.buildPlayerAgencyPrompt({ userName: '阿伟', characterName: '林晚',
     agencyControls: { mainCharacter: false, user: false, npc: true } });
   assert.match(noMain, /不要替「林晚」做决定、行动、说话或描写心理/);
-  assert.match(noMain, /你扮演角色卡里的「林晚」，也扮演故事中出现的其他人物。/);
+  assert.match(noMain, /你扮演故事中出现的其他人物；角色卡里的「林晚」不由你决定、行动、说话或描写心理。/);
+  assert.doesNotMatch(noMain, /你扮演角色卡里的「林晚」/);
+  assert.doesNotMatch(noMain, /正文默认转入「林晚」/);
+  assert.doesNotMatch(noMain, /角色自然需要联系玩家时/);
   assert.match(noMain, /以这里的扮演分工为准/);
 
   const noNpc = p.buildPlayerAgencyPrompt({ userName: '阿伟', characterName: '林晚',
@@ -567,6 +570,8 @@ test('关闭主角色代控或NPC代控时改为只承接既定言行', () => {
   assert.match(noNpc, /不要替其他NPC做决定、行动、说话或描写心理/);
   assert.match(noNpc, /其他角色只承接已经写明的言行及其客观结果，不替他们新增决定或行动。/);
   assert.match(noNpc, /叙述者只描写已经明确发生的NPC行为和客观结果/);
+  assert.doesNotMatch(noNpc, /其他NPC的独立场景/);
+  assert.doesNotMatch(noNpc, /与朋友相处/);
   assert.match(noNpc, /以这里的扮演分工为准/);
 });
 
@@ -579,6 +584,7 @@ test('允许替玩家补写时移除禁代写规则，任务说明和微信也�
   assert.doesNotMatch(prompt, /玩家明确要求代写、托管/);
   assert.match(prompt, /不要伪造「阿伟」已发送的微信/);
   assert.match(prompt, /以这里的扮演分工为准/);
+  assert.doesNotMatch(prompt, /停在玩家决定点优先于/);
 
   const task = p.buildRpTurnTaskPrompt({ userName: '阿伟', characterName: '林晚', agencyControls: allow });
   assert.match(task, /你可以按剧情自然补写「阿伟」的后续/);
@@ -589,8 +595,95 @@ test('允许替玩家补写时移除禁代写规则，任务说明和微信也�
 
   const wx = c.window.RPHubWeChatProtocol.buildSystemPrompt('人设', {
     userName: '阿伟', characterName: '林晚', agencyControls: allow });
-  assert.match(wx, /本卡允许你在需要时替「阿伟」补写台词、决定、动作和心理/);
+  assert.match(wx, /玩家「阿伟」的消息由对方自己发出；本轮只输出「林晚」发给对方的消息，不替「阿伟」补写发送、回复或已读状态。/);
+  assert.doesNotMatch(wx, /本卡允许你在需要时替「阿伟」补写/);
   assert.doesNotMatch(wx, /不要替「阿伟」说话/);
+});
+
+test('本轮任务和叙事范围随主角色/NPC/玩家代控及微信工具可用性统一分支', () => {
+  const { p } = harness();
+  const base = { userName: '阿伟', characterName: '林晚', wechatToolNames: ['tool_wechat'] };
+  const noNpc = p.buildRpTurnTaskPrompt({ ...base, agencyControls: { mainCharacter: true, user: false, npc: false } });
+  assert.match(noNpc, /仍等待「林晚」回应的互动/);
+  assert.match(noNpc, /只写「林晚」当前回应和客观结果/);
+  assert.match(noNpc, /也不要新增其他NPC的决定、台词或行动/);
+  assert.doesNotMatch(noNpc, /只写NPC当前回应/);
+  assert.doesNotMatch(noNpc, /可以写NPC此刻的新事情/);
+  assert.match(noNpc, /可以写「林晚」此刻的新事情/);
+
+  const noMain = p.buildRpTurnTaskPrompt({ ...base, agencyControls: { mainCharacter: false, user: false, npc: true } });
+  assert.match(noMain, /仍等待其他NPC回应的互动/);
+  assert.match(noMain, /不要替「林晚」或「阿伟」做决定、行动、说话或描写心理/);
+  assert.match(noMain, /只写该NPC当前回应和客观结果/);
+  assert.match(noMain, /不替「林晚」新增回应/);
+  assert.doesNotMatch(noMain, /角色决定新发微信时/);
+  assert.doesNotMatch(noMain, /角色可以自主发起联系/);
+  assert.match(noMain, /其他NPC可以有自己的事务，但不能用微信工具向玩家发送新消息/);
+
+  const none = p.buildRpTurnTaskPrompt({ ...base, agencyControls: { mainCharacter: false, user: false, npc: false } });
+  assert.match(none, /本轮不替任何角色做决定、行动、说话或描写心理/);
+  assert.doesNotMatch(none, /可以写NPC此刻的新事情|可以写其他NPC此刻的新事情/);
+  assert.doesNotMatch(none, /原生调用一次后结束/);
+
+  const noTool = p.buildRpTurnTaskPrompt({ userName: '阿伟', characterName: '林晚' });
+  assert.match(noTool, /本轮没有提供主动微信工具/);
+  assert.doesNotMatch(noTool, /原生调用一次后结束/);
+  assert.match(noTool, /角色可以产生联系动机，但本轮没有主动微信工具/);
+
+  const scope = p.buildRpNarrativeScopePrompt({ userName: '阿伟', characterName: '林晚',
+    agencyControls: { mainCharacter: true, user: false, npc: false }, wechatToolNames: [] });
+  assert.match(scope, /正文默认转入「林晚」的独立场景/);
+  assert.doesNotMatch(scope, /其他NPC的独立场景|与朋友相处/);
+  assert.match(scope, /本轮未提供角色主动发送微信的工具/);
+  assert.doesNotMatch(scope, /使用本轮实际提供的微信工具/);
+
+  const scopeMainOff = p.buildRpNarrativeScopePrompt({ userName: '阿伟', characterName: '林晚',
+    agencyControls: { mainCharacter: false, user: false, npc: true }, wechatToolNames: ['tool_wechat'] });
+  assert.match(scopeMainOff, /正文默认转入其他NPC的独立场景/);
+  assert.doesNotMatch(scopeMainOff, /默认转入「林晚」/);
+  assert.doesNotMatch(scopeMainOff, /角色自然需要联系玩家时/);
+  assert.doesNotMatch(scopeMainOff, /可按设定自然推进「林晚」的日常事务/);
+
+  const allowScope = p.buildRpNarrativeScopePrompt({ userName: '阿伟', characterName: '林晚',
+    agencyControls: { mainCharacter: true, user: true, npc: true }, wechatToolNames: [] });
+  assert.match(allowScope, /不要凭空补写「阿伟」已读\/已回复的微信记录/);
+  assert.ok(!allowScope.includes('${player}'), '允许替玩家补写时不再残留未解析的占位符');
+  assert.doesNotMatch(allowScope, /需要玩家真实回应时停在可回应的位置/);
+});
+
+test('预设与COT按代控开关改写冲突句，默认配置保持原文', () => {
+  const { c, p } = harness(), presets = c.window.RPHubBuiltinPresets;
+  const deUser = presets.managedPresets.deUserCentric.content;
+  const core = presets.corePresets.find(preset => preset.name === '破限').content;
+  const allow = { mainCharacter: true, user: true, npc: true };
+  assert.equal(p.adaptPresetForAgency(deUser, { mainCharacter: true, user: false, npc: true }), deUser);
+  const adaptedUser = p.adaptPresetForAgency(deUser, allow);
+  assert.doesNotMatch(adaptedUser, /不替 \{\{user\}\} 抢话|不授权新增 \{\{user\}\} 的决定|最新输入不是续写玩家后续流程的授权/);
+  const adaptedCore = p.adaptPresetForAgency(core, allow);
+  assert.doesNotMatch(adaptedCore, /不得为其新增未明确的决定、发言、后续行动或内心想法/);
+
+  const noNpc = p.adaptPresetForAgency(deUser, { mainCharacter: true, user: false, npc: false });
+  assert.doesNotMatch(noNpc, /正文默认接到 \{\{char\}\} 或其他NPC的生活与事务/);
+  assert.doesNotMatch(noNpc, /与朋友相处/);
+  const noMain = p.adaptPresetForAgency(deUser, { mainCharacter: false, user: false, npc: true });
+  assert.doesNotMatch(noMain, /默认接到 \{\{char\}\} 的生活与事务/);
+  assert.doesNotMatch(noMain, /镜头可以跟随她的朋友、其他NPC/);
+
+  const defaultCot = presets.buildCotPresetContent({ uiTemplateAnalysisEnabled: false });
+  assert.match(defaultCot, /默认选择 \{\{char\}\} 或其他NPC的独立场景/);
+  assert.match(defaultCot, /确认正文的主要新行动来自NPC/);
+  const npcOffCot = presets.buildCotPresetContent({ uiTemplateAnalysisEnabled: false,
+    agencyControls: { mainCharacter: true, user: false, npc: false } });
+  assert.match(npcOffCot, /默认选择 \{\{char\}\} 的独立场景/);
+  assert.doesNotMatch(npcOffCot, /其他NPC的独立场景/);
+  assert.match(npcOffCot, /确认正文的新行动只来自可扮演角色（\{\{char\}\}）/);
+  const mainOffCot = presets.buildCotPresetContent({ uiTemplateAnalysisEnabled: false,
+    agencyControls: { mainCharacter: false, user: false, npc: true } });
+  assert.match(mainOffCot, /默认选择其他NPC的独立场景/);
+  assert.match(mainOffCot, /不替 \{\{char\}\} 新增回应/);
+  const allowCot = presets.buildCotPresetContent({ uiTemplateAnalysisEnabled: false, agencyControls: allow });
+  assert.match(allowCot, /可按上面的扮演分工补写 \{\{user\}\} 合理的后续/);
+  assert.doesNotMatch(allowCot, /玩家线仅承接已写事实/);
 });
 
 test('前情提要默认保留一轮，一次RP和紧随其后的微信合并计轮', async () => {

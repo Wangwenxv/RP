@@ -119,16 +119,15 @@
 
             // Construct Prompt Parts
             const agencyControls = BUILTIN_PROMPTS.normalizePlayerAgencyControls(__s.currentCharacter.value?.agencyControls);
-            // 允许替玩家补写时，内置防抢话与相关预设里的相反限制会让模型摇摆，这里只在该模式下软化冲突句。
-            const softenUserAgencyPreset = (text) => String(text || '')
-                .replace('{{user}} 未说出的台词、行动、决定和心理保持空白；不替 {{user}} 抢话，也不因为镜头转向其他角色就补写其反应。', '镜头转向其他角色时，仍保持世界与各人物自己的事务；玩家角色可以由你按剧情补写。')
-                .replace('自主推进只授权其他角色和环境，不授权新增 {{user}} 的决定、移动或自愿行为；人物可以不等 {{user}} 而自己离开，但不能因此写成 {{user}} 跟随离开。', '其他角色和环境照常自主推进；需要时也可以按剧情补写 {{user}} 的回应。')
-                .replace('未给出的台词、决定、动作和心理保持空白。', '');
+            // 代控偏离默认时，内置预设里与扮演分工相反的句子只在发送副本里改写，不改写已保存预设。
             const enabledPresets = __s.presets.value
                 .map(__s.normalizePreset)
                 .filter(p => __s.isPresetEnabled(p) && p.content.trim())
                 .filter(p => !(agencyControls.user && p.name === BUILTIN_PRESETS.antiRobbery.name))
-                .map(p => agencyControls.user ? { ...p, content: softenUserAgencyPreset(p.content) } : p);
+                .map(p => {
+                    const content = BUILTIN_PROMPTS.adaptPresetForAgency(p.content, agencyControls);
+                    return content === p.content ? p : { ...p, content };
+                });
             // 只在发送副本中合并完全相同的系统预设，不触碰人物资料、世界书或历史示例。
             const uniquePresetContents = (presets) => {
                 const seen = new Set();
@@ -139,7 +138,16 @@
                     return true;
                 });
             };
-            const cotPresets = uniquePresetContents(enabledPresets.filter(p => p.name === 'COT'));
+            // COT 预设按当前角色的代控开关重新生成，旧存档里的默认文案不会与本轮分工打架。
+            const cotPresets = uniquePresetContents(enabledPresets.filter(p => p.name === 'COT').map(p => ({
+                ...p,
+                content: buildCotPresetContent({
+                    uiTemplateAnalysisEnabled: __s.isUiTemplateAnalysisEnabled(),
+                    storyPanelsEnabled: __s.isStoryPanelsEnabled.value,
+                    useThinkingOpening: __s.usesThinkingCotTag(requestModel),
+                    agencyControls
+                })
+            })));
             const systemPresets = uniquePresetContents(enabledPresets.filter(p => p.name !== 'COT'
                 && (p.role === 'system' || p.name === BUILTIN_PRESETS.writingStyle.name)));
             const noncePreset = systemPresets[0] || cotPresets.find(p => p.role === 'system');
@@ -276,7 +284,8 @@
             const openingThinking = cotPresets.length > 0
                 ? __s.wrapAnalysis(retainedThinkingTag, BUILTIN_PROMPTS.buildOpeningAnalysisContent({
                     uiTemplateEnabled: __s.isUiTemplateAnalysisEnabled(),
-                    characterName: __s.currentCharacter.value.name
+                    characterName: __s.currentCharacter.value.name,
+                    agencyControls
                 }))
                 : '';
 
@@ -488,9 +497,9 @@
                 const storyClockPrompt = __s.buildRpStoryClockPrompt?.();
                 if (storyClockPrompt) messages.unshift({ role: 'system', content: storyClockPrompt });
                 if (__s.currentCharacter.value?.geography) {
-                    const geographyPrompt = __s.buildGeographyPrompt?.();
+                    const geographyPrompt = __s.buildGeographyPrompt?.('rp', agencyControls);
                     if (geographyPrompt) messages.unshift({ role: 'system', content: geographyPrompt });
-                    const positionPrompt = __s.buildCharacterPositionPrompt?.();
+                    const positionPrompt = __s.buildCharacterPositionPrompt?.('rp', agencyControls);
                     if (positionPrompt) messages.unshift({ role: 'system', content: positionPrompt });
                 }
                 await __s.attachRpFreshImages(messages, rpImageTurn, requestSignal);
@@ -512,6 +521,7 @@
                 messages = BUILTIN_PROMPTS.appendRpTurnTaskPrompt(messages, {
                     userName: __s.user.name,
                     characterName: __s.currentCharacter.value.name,
+                    wechatToolNames: requestTools.filter(__s.isWechatActiveTool).map(tool => tool.callName),
                     agencyControls
                 });
                 const contextViewerState = buildContextViewerState({

@@ -370,6 +370,30 @@ function assertAgency(request, player = '测试玩家') {
     assert.ok(wx.messages.some(message => String(message.content).includes('我不想出门，刚才也没答应。')));
     assert.equal(await page.evaluate(() => window.__AGENCY_SCOPE__.wechatTimeline.value.at(-1).content), '你慢慢考虑。');
     console.log('PASS 微信未选预设仍注入玩家边界，并保留原消息及回复协议');
+    await page.evaluate(async () => {
+      const s = window.__AGENCY_SCOPE__, builtin = window.RPHubBuiltinPresets;
+      s.settings.model = 'rp-npc-off'; s.settings.preventTruncation = false; s.settings.activeToolsEnabled = false;
+      s.activeTools.value.forEach(tool => { tool.enabled = false; });
+      s.replaceStoryRecap(null); s.replaceWechatTimeline([]);
+      s.currentCharacter.value.agencyControls = { mainCharacter: true, user: false, npc: false };
+      s.currentCharacter.value.first_mes = '';
+      s.presets.value = [{ name: 'COT', role: 'system', enabled: true, content: builtin.buildCotPresetContent({ uiTemplateAnalysisEnabled: false }) },
+        { ...builtin.managedPresets.deUserCentric, enabled: true }];
+      s.chatHistory.value = [{ id: 'npc-off-u1', role: 'user', name: '陈璃', content: '我回到宿舍，各自忙自己的事。' }];
+      await Vue.nextTick(); await s.generateResponse();
+    });
+    const npcOff = requests.find(request => request.model === 'rp-npc-off'); assert.ok(npcOff);
+    const npcOffSystem = npcOff.messages.filter(message => message.role === 'system').map(message => message.content).join('\n');
+    assert.match(npcOffSystem, /你扮演角色卡里的「苏祈雪」。/);
+    assert.match(npcOffSystem, /正文从「苏祈雪」所在的当下场景开始，只新增「苏祈雪」自己的行动、对白和内心/);
+    assert.match(npcOffSystem, /只写「苏祈雪」当前回应和客观结果/);
+    assert.match(npcOffSystem, /默认选择\s*苏祈雪\s*的独立场景/);
+    assert.match(npcOffSystem, /以这里的扮演分工为准/);
+    assert.ok(!npcOffSystem.includes('默认转入「苏祈雪」或其他NPC的独立场景'));
+    assert.ok(!npcOffSystem.includes('其他NPC的独立场景'));
+    assert.ok(!npcOffSystem.includes('NPC可以自主发起联系'));
+    assert.ok(!npcOffSystem.includes('正文默认接到 {{char}} 或其他NPC的生活与事务'));
+    console.log('PASS rp-npc-off：关闭NPC代控后，任务/叙事范围/COT/预设一致，不再要求模型写其他NPC');
     assert.deepEqual(errors, []);
     fs.writeFileSync(path.join(OUT, 'requests.json'), JSON.stringify(requests, null, 2));
     console.log('PASS 无页面运行时错误；模拟请求证据已保存');
