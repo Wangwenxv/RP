@@ -1192,7 +1192,7 @@
                 </div>
 
                 <button v-if="storyAdvisorAvailable && !storyAdvisorOpen" ref="storyAdvisorLauncher"
-                    type="button" class="story-advisor-launcher" title="剧情助手" aria-label="剧情助手"
+                    type="button" class="story-advisor-launcher" title="续写助手" aria-label="续写助手"
                     aria-haspopup="dialog" :disabled="storyAdvisorBlocked" @click="openStoryAdvisor">
                     <span class="story-advisor-mark" aria-hidden="true">✦</span>
                 </button>
@@ -1201,7 +1201,7 @@
                     <header class="story-advisor-header">
                         <span class="story-advisor-mark" aria-hidden="true">✦</span>
                         <div class="story-advisor-heading">
-                            <h2 id="story-advisor-title">剧情助手</h2>
+                            <h2 id="story-advisor-title">续写助手</h2>
                             <p>{{ currentCharacter?.name }} · {{ currentStoryBranch?.name || '主线' }}</p>
                         </div>
                         <button type="button" class="story-advisor-control" :aria-expanded="storyAdvisorPicker"
@@ -1210,7 +1210,7 @@
                             :disabled="!storyAdvisor.turns.length && !storyAdvisor.focus && !storyAdvisor.assumptions && !storyAdvisor.selected.length && !storyAdvisor.busy"
                             @click="newStoryAdvisorSession">新会话</button>
                         <button ref="storyAdvisorCloseButton" type="button" class="story-advisor-control story-advisor-close"
-                            aria-label="收起剧情助手" title="收起" @click="closeStoryAdvisor(true)">×</button>
+                            aria-label="收起续写助手" title="收起" @click="closeStoryAdvisor(true)">×</button>
                     </header>
                     <div v-if="storyAdvisorPicker" class="story-advisor-materials">
                         <fieldset :disabled="storyAdvisor.busy">
@@ -1243,52 +1243,72 @@
                         </fieldset>
                         <label class="story-advisor-premise">本轮假设
                             <textarea v-model="storyAdvisor.assumptions" :disabled="storyAdvisor.busy" maxlength="2000" rows="3"
-                                class="story-advisor-input" placeholder="例如：假设上一场的邀约改到明天。"></textarea>
+                                class="story-advisor-input" placeholder="例如：假设陆清淮还在浴室里，手机放在房间。"></textarea>
                         </label>
                     </div>
-                    <div v-else ref="storyAdvisorScroll" class="story-advisor-thread" aria-label="导演对话" role="log">
-                        <div v-if="!storyAdvisor.turns.length" class="story-advisor-empty">
+                    <div v-else ref="storyAdvisorScroll" class="story-advisor-thread" aria-label="续写对话" role="log">
+                        <div v-if="!storyAdvisor.turns.length && !storyAdvisor.draft" class="story-advisor-empty">
                             <span class="story-advisor-mark" aria-hidden="true">✦</span>
-                            <h3>接下来，怎么演？</h3>
-                            <p>梳理当前分支的线索，也可以围绕一个人物或假设继续推演。</p>
+                            <h3>把提纲交给我</h3>
+                            <p>发一段剧情概要、要点或半成品，我会结合当前剧情润色并续写成正文。</p>
                             <div class="story-advisor-switches">
                                 <button type="button" class="story-advisor-control" :disabled="storyAdvisorBlocked"
-                                    @click="storyAdvisor.focus = ''; runStoryAdvisor()">梳理当前局面</button>
+                                    @click="storyAdvisor.focus = ''; runStoryAdvisor()">续写当前剧情</button>
                                 <button type="button" class="story-advisor-control" :disabled="storyAdvisorBlocked"
-                                    @click="storyAdvisor.focus = '哪些已知 NPC 可以自然参与下一幕？'; runStoryAdvisor()">看看有哪些 NPC 能参与</button>
+                                    @click="fillStoryAdvisorRequest('润色一下：')">润色我的提纲</button>
                             </div>
                         </div>
                         <article v-for="turn in storyAdvisor.turns" :key="turn.id" class="story-advisor-turn">
                             <div class="story-advisor-question">
                                 <p>{{ turn.focus }}</p>
                                 <p v-if="turn.assumptions" class="story-advisor-muted">本轮假设 · {{ turn.assumptions }}</p>
+                                <div class="story-advisor-question-actions">
+                                    <button type="button" class="story-advisor-control" @click="copyStoryAdvisorText(turn.focus)">复制提问</button>
+                                    <span v-if="turn.reroll" class="story-advisor-muted">重新回复</span>
+                                </div>
                             </div>
                             <div class="story-advisor-answer">
-                                <p>{{ turn.advice.situation }}</p>
-                                <ul v-if="turn.advice.directions.length" class="story-advisor-directions">
-                                    <li v-for="(direction, index) in turn.advice.directions" :key="index">
-                                        <h4>{{ direction.title }}</h4>
-                                        <p>{{ direction.next }}</p>
-                                        <p class="story-advisor-muted">剧情依据 · {{ direction.basis }}</p>
-                                        <p class="story-advisor-muted">留给你的选择 · {{ direction.choice }}</p>
-                                    </li>
-                                </ul>
+                                <details v-if="turn.reasoning" class="story-advisor-thinking">
+                                    <summary>思考过程</summary>
+                                    <p>{{ turn.reasoning }}</p>
+                                </details>
+                                <p class="story-advisor-prose">{{ turn.text }}</p>
+                                <div class="story-advisor-turn-actions">
+                                    <button type="button" class="story-advisor-control"
+                                        :disabled="storyAdvisorBlocked || storyAdvisor.busy" @click="rerollStoryAdvisorTurn(turn)">重新回复</button>
+                                    <button type="button" class="story-advisor-control" @click="copyStoryAdvisorTurn(turn)">复制正文</button>
+                                </div>
+                            </div>
+                        </article>
+                        <article v-if="storyAdvisor.draft" class="story-advisor-turn story-advisor-draft">
+                            <div class="story-advisor-question">
+                                <p>{{ storyAdvisor.draft.focus }}</p>
+                                <p v-if="storyAdvisor.draft.assumptions" class="story-advisor-muted">本轮假设 · {{ storyAdvisor.draft.assumptions }}</p>
+                                <p v-if="storyAdvisor.draft.reroll" class="story-advisor-muted">重新回复中…</p>
+                            </div>
+                            <div class="story-advisor-answer">
+                                <details v-if="storyAdvisor.draft.reasoning" class="story-advisor-thinking" open>
+                                    <summary>{{ storyAdvisor.draft.text ? '思考过程' : '正在思考…' }}</summary>
+                                    <p>{{ storyAdvisor.draft.reasoning }}</p>
+                                </details>
+                                <p v-if="storyAdvisor.draft.text" class="story-advisor-prose">{{ storyAdvisor.draft.text }}</p>
+                                <p v-else-if="!storyAdvisor.draft.reasoning" class="story-advisor-muted">正在等待模型响应…</p>
                             </div>
                         </article>
                     </div>
                     <form class="story-advisor-composer" @submit.prevent="runStoryAdvisor">
                         <p v-if="storyAdvisor.error" class="story-advisor-error" role="alert">{{ storyAdvisor.error }}</p>
                         <p v-else-if="storyAdvisor.notice" class="story-advisor-muted" role="status">{{ storyAdvisor.notice }}</p>
-                        <p v-else-if="storyAdvisor.busy" class="story-advisor-muted" role="status">正在根据当前素材分析…</p>
-                        <label class="sr-only" for="story-advisor-focus">问剧情助手</label>
-                        <textarea id="story-advisor-focus" v-model="storyAdvisor.focus" :disabled="storyAdvisor.busy" maxlength="1200" rows="2"
-                            class="story-advisor-input" :placeholder="storyAdvisor.turns.length ? '追问一条走向，或讨论新的剧情…' : '问问剧情接下来可以怎么走…'"
+                        <p v-else-if="storyAdvisor.busy" class="story-advisor-muted" role="status">正在结合当前剧情续写…</p>
+                        <label class="sr-only" for="story-advisor-focus">给续写助手的消息</label>
+                        <textarea id="story-advisor-focus" v-model="storyAdvisor.focus" :disabled="storyAdvisor.busy" maxlength="4000" rows="3"
+                            class="story-advisor-input" :placeholder="storyAdvisor.turns.length ? '继续贴要点或提纲，或让它修改上一段…' : '粘贴剧情概要或提纲，例如：“你续写一下：……”'"
                             @keydown.enter.exact="if (!$event.isComposing) { $event.preventDefault(); runStoryAdvisor() }"></textarea>
                         <div class="story-advisor-composer-actions">
                             <span class="story-advisor-muted">{{ [storyAdvisorSelected.length ? '已选 ' + storyAdvisorSelected.length + ' 条素材' : '', storyAdvisor.assumptions ? '已加本轮假设' : ''].filter(Boolean).join(' · ') }}</span>
                             <button v-if="storyAdvisor.busy" type="button" class="story-advisor-control" @click="stopStoryAdvisor">停止</button>
                             <button v-else type="submit" class="story-advisor-send bg-primary-600" :disabled="storyAdvisorBlocked">
-                                {{ storyAdvisor.focus.trim() ? '发送' : '分析当前剧情' }}
+                                {{ storyAdvisor.focus.trim() ? '续写' : '续写当前剧情' }}
                             </button>
                         </div>
                     </form>

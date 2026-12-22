@@ -20,6 +20,19 @@ for (const file of ['built-in-content.js', 'core-utils.js', 'data-services.js', 
 }
 const { RPHubAppSections: modules, RPHubWeChatTime: clock } = runtime.window;
 
+const referenceOf = request => request.messages.find(message => String(message.content).startsWith('【设定与参考资料'))?.content || '';
+const sectionOf = (text, marker) => {
+    const start = text.indexOf(marker);
+    if (start < 0) return '';
+    const rest = text.slice(start + marker.length).replace(/^\n/, '');
+    const next = rest.search(/\n【/);
+    return next >= 0 ? rest.slice(0, next) : rest;
+};
+const geographyOf = request => {
+    const raw = sectionOf(referenceOf(request), '【地图与位置】').trim();
+    return raw ? JSON.parse(raw) : undefined;
+};
+
 function createAdvisor({ time = null, geography = true } = {}) {
     const storyAt = clock.parse(time);
     const requestLog = [];
@@ -48,8 +61,7 @@ function createAdvisor({ time = null, geography = true } = {}) {
         cleanRpHistoryText: msg => msg.content,
         requestTrackedChatCompletion: async request => {
             requestLog.push(request);
-            const idea = { title: '之后再约', next: '可关注各自安排。', basis: '已知课程和门禁。', choice: '是否发消息。' };
-            return { content: JSON.stringify({ situation: '目前各自在忙。', directions: [idea, { ...idea, title: '留在原场景' }] }) };
+            return { content: '门被推开时，浴室里的水声还在响。' };
         }
     };
     modules.geography(s);
@@ -60,29 +72,31 @@ function createAdvisor({ time = null, geography = true } = {}) {
         s.storyAdvisor.value.focus = focus;
         await s.runStoryAdvisor();
         assert.equal(s.storyAdvisor.value.error, '');
-        assert.equal(s.storyAdvisor.value.turns.at(-1).advice.directions[0].basis, '已知课程和门禁。');
+        assert.equal(s.storyAdvisor.value.turns.at(-1).text, '门被推开时，浴室里的水声还在响。');
         assert.equal(requestLog.length, total + 1);
-        return JSON.parse(requestLog.at(-1).messages[1].content);
+        return requestLog.at(-1);
     };
-    return { s, ask, switchScope: key => { s.closeStoryAdvisor(); scope = key; s.openStoryAdvisor(); } };
+    return { s, ask, requestLog, switchScope: key => { s.closeStoryAdvisor(); scope = key; s.openStoryAdvisor(); } };
 }
 const analyze = options => createAdvisor(options).ask(options?.focus || '');
 
 test('苏祈雪 v4 的周三共同课表、局面和玩家意图进入同一请求', async () => {
-    const input = await analyze({ time: '2025-03-12 15:45', focus: '周三羽毛球和展览邀请' });
-    assert.equal(input.storyTime, '2025-03-12 15:45（周三）');
-    assert.equal(input.focus, '周三羽毛球和展览邀请');
-    const schedule = input.worldInfo.find(entry => entry.title.startsWith('课表')).content;
-    assert.equal(schedule.split('\n').filter(line => /^周三.*16:00—17:45 大学体育（羽毛球）/.test(line)).length, 2);
-    assert.ok(input.worldInfo.some(entry => entry.title === '临时展览'));
-    assert.ok(!input.worldInfo.some(entry => entry.content.includes('废弃规则标记')));
-    assert.equal(input.geography.locations.user.placeId, 'lab-A');
-    assert.equal(input.geography.locations.character.placeId, 'teaching-E');
-    assert.ok(input.geography.routes.some(route => route.actor === 'character' && route.to.includes('羽毛球场') && route.walk.minutes));
+    const request = await analyze({ time: '2025-03-12 15:45', focus: '周三羽毛球和展览邀请' });
+    const reference = referenceOf(request);
+    assert.match(reference, /剧情时间：2025-03-12 15:45（周三）/);
+    assert.equal(request.messages.at(-1).content, '周三羽毛球和展览邀请');
+    assert.equal((reference.match(/^周三.*16:00—17:45 大学体育（羽毛球）/gm) || []).length, 2);
+    assert.match(reference, /\[临时展览\]\n展览周末举行。/);
+    assert.doesNotMatch(reference, /废弃规则标记/);
+    const geography = geographyOf(request);
+    assert.equal(geography.locations.user.placeId, 'lab-A');
+    assert.equal(geography.locations.character.placeId, 'teaching-E');
+    assert.ok(geography.routes.some(route => route.actor === 'character' && route.to.includes('羽毛球场') && route.walk.minutes));
 });
 
 test('主校门、侧门、宿舍三套规则独立，返宿路线估算能标出跨日门禁', async () => {
-    const { geography } = await analyze({ time: '2025-03-12 23:55', focus: '晚上还要不要出西侧小门去贝岗' });
+    const request = await analyze({ time: '2025-03-12 23:55', focus: '晚上还要不要出西侧小门去贝岗' });
+    const geography = geographyOf(request);
     assert.match(geography.entrances.find(place => place.name === '主校门').scene, /00:00—06:00 进出要登记学号/);
     assert.equal(geography.accessRules.find(rule => rule.places.includes('贝岗街口')).close, '23:00');
     assert.match(geography.accessRules.find(rule => rule.places.includes('南苑13栋')).restriction, /00:00—06:00.*登记、扣分/);
@@ -92,23 +106,24 @@ test('主校门、侧门、宿舍三套规则独立，返宿路线估算能标�
 });
 
 test('地图被关闭且剧情时间未知时，省略地图和时间，仍能读取两人默认日程', async () => {
-    const input = await analyze({ geography: false });
-    assert.equal(input.geography, undefined);
-    assert.equal(input.storyTime, undefined);
-    assert.ok(input.worldInfo[0].title.startsWith('课表'));
+    const request = await analyze({ geography: false });
+    const reference = referenceOf(request);
+    assert.equal(geographyOf(request), undefined);
+    assert.doesNotMatch(reference, /剧情时间：/);
+    assert.match(sectionOf(reference, '【世界书】'), /^\[课表/);
 });
 
-test('追问会带旧讨论，正文编辑后只带当前事实，面板仍可回看历史', async () => {
+test('追问会带旧续写记录，正文编辑后只带当前事实，面板仍可回看历史', async () => {
     const { s, ask } = createAdvisor();
     await ask('怎么接下去？');
     s.closeStoryAdvisor();
     s.openStoryAdvisor();
     const followup = await ask('展开第二条');
-    assert.equal(followup.discussion[0].focus, '怎么接下去？');
+    assert.match(referenceOf(followup), /记录1｜作者要求：怎么接下去？/);
     s.chatHistory.value[1].content = '新的原文事实';
     const afterEdit = await ask('现在怎么接？');
-    assert.equal(afterEdit.discussion.length, 0);
-    assert.equal(afterEdit.recentRp.at(-1).text, '新的原文事实');
+    assert.doesNotMatch(referenceOf(afterEdit), /【此前的续写记录/);
+    assert.ok(afterEdit.messages.some(message => message.content.includes('【未压缩原文·既有正文】\n新的原文事实')));
     assert.equal(s.storyAdvisor.value.turns.length, 3);
 });
 
@@ -123,16 +138,17 @@ test('材料选择与本轮假设生效，停用条目会从下一轮移除', as
     s.storyAdvisor.value.sources.rp = false;
     s.storyAdvisor.value.assumptions = '本轮假设林晚在附近';
     const picked = await ask('看她能否参与');
-    assert.equal(picked.selectedSources[0].label, target.label);
-    assert.equal(picked.assumptions, '本轮假设林晚在附近');
-    assert.equal(picked.worldInfo.length + picked.recentRp.length, 0);
+    const reference = referenceOf(picked);
+    assert.match(reference, new RegExp(`【${target.label}】`));
+    assert.match(reference, /【本轮假设】\n本轮假设林晚在附近/);
+    assert.doesNotMatch(reference, /【世界书】/);
+    assert.ok(!picked.messages.some(message => message.content.includes('【未压缩原文')));
     s.worldInfo.value = JSON.parse(JSON.stringify(s.worldInfo.value));
     const reloaded = await ask('重新进入后的选材');
-    assert.equal(reloaded.selectedSources[0].label, target.label);
+    assert.match(referenceOf(reloaded), new RegExp(`【${target.label}】`));
     s.worldInfo.value.find(entry => entry.comment === target.label).enabled = false;
     const excluded = await ask('继续');
-    assert.equal(excluded.assumptions, '');
-    assert.equal(excluded.selectedSources.length + excluded.discussion.length, 0);
+    assert.doesNotMatch(referenceOf(excluded), /【本轮假设】|【此前的续写记录|【手动补充素材】/);
 });
 
 test('切去其他类型角色或分支时隔离世界书、地图、对话与假设', async () => {
@@ -149,10 +165,160 @@ test('切去其他类型角色或分支时隔离世界书、地图、对话与�
     s.worldInfo.value = [{ comment: '人物关系·水手', keys: ['舵手'], content: '洛蕾是船上的舵手。' }];
     switchScope('second-card');
     const other = await ask('有哪些 NPC 能接戏？');
-    assert.equal(other.geography, undefined);
-    assert.equal(other.discussion.length, 0);
-    assert.equal(other.assumptions, '');
-    assert.equal(other.worldInfo[0].title, '人物关系·水手');
-    assert.equal(other.recentRp[0].text, '航船已出港。');
-    assert.doesNotMatch(JSON.stringify(other), /苏祈雪|羽毛球|主线私有假设/);
+    const reference = referenceOf(other);
+    assert.doesNotMatch(reference, /【地图与位置】/);
+    assert.doesNotMatch(reference, /【此前的续写记录/);
+    assert.doesNotMatch(reference, /【本轮假设】/);
+    assert.match(reference, /\[人物关系·水手\]\n洛蕾是船上的舵手。/);
+    assert.ok(other.messages.some(message => message.content.includes('【未压缩原文·既有正文】\n航船已出港。')));
+    assert.doesNotMatch(other.messages.map(message => message.content).join('\n'), /苏祈雪|羽毛球|主线私有假设/);
+});
+
+test('续写助手使用分条上下文：身份预设、设定、提要、未压缩原文、强约束与作者请求', async () => {
+    const { ask } = createAdvisor();
+    const request = await ask('');
+    assert.equal(request.messages.at(-1).content, '请承接当前剧情的落点，自然续写一段。');
+    assert.equal(request.messages[0].role, 'system');
+    assert.match(request.messages[0].content, /你是「续写助手」/);
+    assert.match(request.messages[0].content, /NSFW/);
+    assert.match(request.messages[0].content, /不审查/);
+    assert.match(request.messages[0].content, /不要把资料里的第二人称/);
+    assert.ok(request.messages[1].content.startsWith('【设定与参考资料｜背景素材，不是本轮请求】'));
+    const task = request.messages.at(-2);
+    assert.equal(task.role, 'system');
+    assert.match(task.content, /<continuation_task>/);
+    assert.match(task.content, /结尾必须严格停在/);
+    assert.match(task.content, /不得自由发挥/);
+    assert.match(task.content, /重点写/);
+    assert.match(task.content, /只输出续写正文/);
+    assert.equal(request.requestLabel, '续写助手');
+    assert.ok(!request.messages.some(message => /^\{"branch"/.test(String(message.content))), '不再发送整块 JSON 素材');
+    const second = await ask('你续写一下：陆还是去洗澡了，苏敲了敲门。');
+    assert.equal(second.messages.at(-1).content, '你续写一下：陆还是去洗澡了，苏敲了敲门。');
+    assert.match(referenceOf(second), /作者要求：请承接当前剧情的落点，自然续写一段。/);
+});
+
+test('前情提要可多条全部带入，被覆盖旧轮次不重复进入未压缩上下文', async () => {
+    const { s, ask } = createAdvisor();
+    s.chatHistory.value = [
+        { id: 'u1', role: 'user', content: '旧轮玩家' },
+        { id: 'a1', role: 'assistant', content: '旧轮正文' },
+        { id: 'u2', role: 'user', content: '新轮玩家' },
+        { id: 'a2', role: 'assistant', content: '新轮正文' }
+    ];
+    s.buildConversationTurnSnapshot = () => ({ turns: [
+        { turn: 1, sourceIndexes: [0, 1] }, { turn: 2, sourceIndexes: [2, 3] }
+    ] });
+    s.storyRecap.value = { segments: [
+        { text: '第一段提要', coversThroughTurn: 1, coversWechatCount: 0 },
+        { text: '第二段提要', coversThroughTurn: 2, coversWechatCount: 0 }
+    ] };
+    s.buildStoryRecapMessages = () => [
+        { role: 'user', content: '【前情提要｜程序整理的历史摘要，非玩家本轮发言；人物是否知情按实际来源区分】\n第一段提要' },
+        { role: 'user', content: '【前情提要｜程序整理的历史摘要，非玩家本轮发言；人物是否知情按实际来源区分】\n第二段提要' }
+    ];
+    const request = await ask('续写一下：接下来');
+    assert.equal(request.messages.filter(message => message.content.startsWith('【前情提要')).length, 2);
+    assert.equal(request.messages.filter(message => message.content.includes('【未压缩原文')).length, 0);
+    s.storyRecap.value = { segments: [{ text: '第一段提要', coversThroughTurn: 1, coversWechatCount: 0 }], coversThroughTurn: 1 };
+    s.buildStoryRecapMessages = () => [{ role: 'user', content: '【前情提要｜程序整理的历史摘要，非玩家本轮发言；人物是否知情按实际来源区分】\n第一段提要' }];
+    const next = await ask('续写一下：再接下来');
+    const history = next.messages.filter(message => message.content.includes('【未压缩原文'));
+    assert.equal(history.length, 2);
+    assert.match(history[0].content, /新轮玩家/);
+    assert.match(history[1].content, /新轮正文/);
+});
+
+test('续写结果剥离思考与代码围栏，空回复报错且不写入会话', async () => {
+    const { s, requestLog } = createAdvisor();
+    s.storyAdvisor.value.focus = '润色一下：她站在门口。';
+    s.requestTrackedChatCompletion = async request => {
+        requestLog.push(request);
+        return { content: '<cot>先列提纲</cot>\n```\n热汽漫出来，她扶着门框没有退。\n```' };
+    };
+    await s.runStoryAdvisor();
+    assert.equal(s.storyAdvisor.value.error, '');
+    assert.equal(s.storyAdvisor.value.turns.at(-1).text, '热汽漫出来，她扶着门框没有退。');
+    assert.equal(s.storyAdvisor.value.turns.at(-1).reasoning, '先列提纲');
+    s.storyAdvisor.value.focus = '再写一段';
+    s.requestTrackedChatCompletion = async () => ({ content: '   ' });
+    await s.runStoryAdvisor();
+    assert.equal(s.storyAdvisor.value.error, '模型没有返回续写内容，请重试');
+    assert.equal(s.storyAdvisor.value.turns.length, 1);
+});
+
+test('续写请求走流式输出，思考与正文实时写入草稿，完成后落入会话', async () => {
+    const { s } = createAdvisor();
+    const seen = {};
+    s.storyAdvisor.value.focus = '你续写一下：苏打开了浴室门。';
+    s.requestTrackedChatCompletion = async (request, type) => {
+        Object.assign(seen, { stream: request.stream, type, label: request.requestLabel });
+        request.onDelta({ reasoning: '先想一下两人的距离。', content: '' });
+        seen.d1 = JSON.parse(JSON.stringify(s.storyAdvisor.value.draft));
+        request.onDelta({ reasoning: '', content: '<think>她其实' });
+        request.onDelta({ reasoning: '', content: '很想他。</think>\n\n水汽涌出来。' });
+        seen.d2 = JSON.parse(JSON.stringify(s.storyAdvisor.value.draft));
+        return { content: '<think>先想一下两人的距离。\n\n她其实很想他。</think>\n\n水汽涌出来。', reasoning: '' };
+    };
+    await s.runStoryAdvisor();
+    assert.equal(seen.stream, true);
+    assert.equal(seen.type, 'story_advisor');
+    assert.equal(seen.label, '续写助手');
+    assert.equal(seen.d1.reasoning, '先想一下两人的距离。');
+    assert.equal(seen.d1.text, '');
+    assert.equal(seen.d2.reasoning, '先想一下两人的距离。\n\n她其实很想他。');
+    assert.equal(seen.d2.text, '水汽涌出来。');
+    assert.equal(s.storyAdvisor.value.draft, null);
+    const turn = s.storyAdvisor.value.turns.at(-1);
+    assert.equal(turn.text, '水汽涌出来。');
+    assert.equal(turn.reasoning, '先想一下两人的距离。\n\n她其实很想他。');
+});
+
+test('续写助手读取完整前情提要、角色资料与玩家资料，不截断长提要', async () => {
+    const { s, ask } = createAdvisor();
+    const longRecap = '第1天'.repeat(1500) + '末尾标记';
+    s.getStoryRecapText = () => longRecap;
+    s.user = { name: '陆清淮', description: '玩家设定', preferences: '偏好', person: 'second' };
+    Object.assign(s.currentCharacter.value, {
+        description: '角色描述', personality: '清冷又黏人', scenario: '宿舍场景',
+        first_mes: '开场白文本', mes_example: '示例对白'
+    });
+    for (let i = 0; i < 30; i++) s.chatHistory.value.push({ id: 'm' + i, role: i % 2 ? 'assistant' : 'user', content: '第' + i + '条 ' + '长'.repeat(1200) });
+    const request = await ask('续写一下：测试');
+    const reference = referenceOf(request);
+    assert.match(reference, /玩家：陆清淮/);
+    assert.match(reference, /玩家描述：玩家设定/);
+    assert.match(reference, /玩家偏好：偏好/);
+    assert.match(reference, /人称偏好：第二人称/);
+    assert.match(reference, /角色描述：角色描述/);
+    assert.match(reference, /人物性格：清冷又黏人/);
+    assert.match(reference, /示例对白（写法参考）：示例对白/);
+    assert.match(reference, /开场白（语气参考）：开场白文本/);
+    const recapMessages = request.messages.filter(message => message.content.includes('【前情提要'));
+    assert.equal(recapMessages.length, 1);
+    assert.ok(recapMessages[0].content.includes(longRecap));
+    const historyMessages = request.messages.filter(message => message.content.includes('【未压缩原文'));
+    assert.equal(historyMessages.length, 32);
+    assert.ok(historyMessages.some(message => message.content.includes('第29条')));
+});
+
+test('重新回复沿用原请求与假设，不复用同一请求的旧稿，也不清空输入框', async () => {
+    const { s, ask, requestLog } = createAdvisor();
+    await ask('你续写一下：苏打开了浴室门。');
+    const originalTurn = s.storyAdvisor.value.turns.at(-1);
+    s.storyAdvisor.value.focus = '正在输入的新提纲';
+    s.storyAdvisor.value.assumptions = '新假设';
+    const before = requestLog.length;
+    await s.rerollStoryAdvisorTurn(originalTurn);
+    assert.equal(requestLog.length, before + 1);
+    const rerollRequest = requestLog.at(-1);
+    assert.equal(rerollRequest.messages.at(-1).content, '你续写一下：苏打开了浴室门。');
+    const reference = referenceOf(rerollRequest);
+    assert.doesNotMatch(reference, /【本轮假设】|【此前的续写记录/);
+    const turns = s.storyAdvisor.value.turns;
+    assert.equal(turns.length, 2);
+    assert.equal(turns.at(-1).focus, originalTurn.focus);
+    assert.equal(turns.at(-1).reroll, true);
+    assert.equal(s.storyAdvisor.value.focus, '正在输入的新提纲');
+    assert.equal(s.storyAdvisor.value.assumptions, '新假设');
 });

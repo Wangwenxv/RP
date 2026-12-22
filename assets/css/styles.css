@@ -3636,7 +3636,14 @@ opacity: 0;
 .story-advisor-empty .story-advisor-switches { justify-content: center; }
 .story-advisor-turn { display: grid; gap: .6rem; margin-bottom: 1.1rem; overflow-wrap: anywhere; white-space: pre-wrap; }
 .story-advisor-question { justify-self: end; max-width: 90%; padding: .6rem .75rem; border-radius: .85rem .85rem .2rem .85rem; background: var(--advisor-tint); }
+.story-advisor-question-actions { display: flex; justify-content: flex-end; align-items: center; gap: .4rem; margin-top: .35rem; }
+.story-advisor-question-actions .story-advisor-control { padding: .1rem .45rem; font-size: .7rem; }
 .story-advisor-answer { display: grid; gap: .55rem; line-height: 1.55; }
+.story-advisor-prose { line-height: 1.8; }
+.story-advisor-thinking { border: 1px dashed var(--advisor-line); border-radius: .65rem; padding: .45rem .6rem; background: var(--advisor-paper); }
+.story-advisor-thinking summary { cursor: pointer; color: var(--advisor-muted); font-size: .75rem; font-weight: 600; }
+.story-advisor-thinking p { margin-top: .4rem; color: var(--advisor-muted); font-size: .8rem; line-height: 1.65; white-space: pre-wrap; }
+.story-advisor-turn-actions { display: flex; justify-content: flex-end; gap: .4rem; }
 .story-advisor-directions { display: grid; gap: .45rem; }
 .story-advisor-directions li { display: grid; gap: .3rem; padding: .6rem .75rem; border: 1px solid var(--advisor-line); border-radius: .7rem; background: var(--advisor-paper); }
 .story-advisor-directions h4 { font-weight: 700; }

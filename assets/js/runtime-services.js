@@ -349,7 +349,7 @@
             },
             formatTokenCount: (value) => Number.isFinite(value) ? value.toLocaleString() : '0',
             formatTokenUsageTime: (timestamp) => new Date(timestamp).toLocaleString('zh-CN', { hour12: false }),
-            getTokenUsageTypeLabel: (type) => type === 'story_advisor' ? '剧情助手'
+            getTokenUsageTypeLabel: (type) => type === 'story_advisor' ? '续写助手'
                 : ({ chat: '主对话', memory: '记忆系统', variables: '变量分析' })[getTokenUsageCategory(type)],
             getUncachedInputTokens,
             latestMainTokenUsage,
