@@ -323,6 +323,7 @@ year 2025, textless version, {{petite,loli}}, Petite figure, no text, The image 
         return [
             '<rp_turn_task>',
             ...taskLines,
+            '工具提醒：需要给玩家发送消息时记得调用 tool_wechat；需要回顾历史时记得调用 tool_search_history / tool_read_history / tool_read_history_day；需要更新地理位置时记得调用 tool_geo。',
             hasWechatOriginals
                 ? '【本轮历史来源】历史微信原文已单列，旧微信只可引用其中或原文检索实际返回的记录。'
                 : '【本轮历史来源】初始上下文没有单列的历史微信原文。摘要提过联系只支持事件大意，不展示或补造旧聊天气泡；具体旧消息须先取得原文检索依据。玩家本轮明确提供的已发送原话仍按原方向承接。',
