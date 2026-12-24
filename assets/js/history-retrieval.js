@@ -39,7 +39,7 @@
         return { recordId: raw.recordId, startChar, length };
     };
     const definitions = [
-        { type: 'function', function: { name: 'tool_search_history', description: '摘要省略细节或旧事不确定时，在当前角色/分支的完整 RP 与微信原文中搜索具体关键词。返回片段和来源 ID，没找到表示无法核实；不请求向量或联网。', parameters: {
+        { type: 'function', function: { name: 'tool_search_history', description: '摘要省略细节或旧事不确定时，在当前角色/分支的完整 RP 与微信原文中搜索具体关键词。只查剧情开场之后的原文；开场以前的角色经历/第一次等要去查角色手写记忆 memory.md（tool_search_character_memory），不在本工具里。返回片段和来源 ID，没找到表示无法核实；不请求向量或联网。', parameters: {
             type: 'object', properties: { query: { type: 'string', minLength: 2, maxLength: 120, description: '具体人名、地点、物件或原话；多个关键词用空格分隔，按任一词匹配。' }, channel: { type: 'string', enum: ['all', 'rp', 'wechat'] }, reason: { type: 'string' } }, required: ['query'], additionalProperties: false } } },
         { type: 'function', function: { name: 'tool_read_history', description: '按本轮搜索返回的 recordId 和字符范围读回原文，核对准确措辞、时间、否定和玩家输入。每次最多 1800 字符，不把 AI 旁白当玩家确认。', parameters: {
             type: 'object', properties: { recordId: { type: 'string' }, startChar: { type: 'integer', minimum: 0 }, length: { type: 'integer', minimum: 1, maximum: 1800 }, reason: { type: 'string' } }, required: ['recordId'], additionalProperties: false } } },

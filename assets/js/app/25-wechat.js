@@ -2205,15 +2205,8 @@
         __s.importStickerStoreCategory = importStickerStoreCategory;
 
         // ---- 生成 ----
-        const characterMemoryTool = {
-            type: 'function',
-            function: {
-                name: 'tool_search_character_memory',
-                description: '按具体关键词查当前角色的手写日记。暗示、类比、旧照片或熟悉的人和事可能指向过去，当前上下文不足以确认、且这会影响回复时，先查再判断。用具体的人、地点、物件、衣着、动作、原话或日期组合查询。',
-                parameters: { type: 'object', properties: { query: { type: 'string', minLength: 2, maxLength: 180 } }, required: ['query'], additionalProperties: false }
-            }
-        };
-        const characterMemoryRule = '【回想自己的经历】理解本轮话语和附件在当下的用途。动物、梗图或单纯的画面类比可直接结合上下文理解。若对方可能借熟悉的人、照片、随口一句话或眼下的处境暗指过去，且手头证据不足，先用 tool_search_character_memory 按具体线索查，再决定是否记得。无需等对方说出“记得”或直接提出查询。人物照片先沿用已有归属或完成必要的身份核对。认出自己以后，若拍摄经历可能关系到话里的意思，先核对日记。比较当时和现在的起因、说过的话、动作和结果，判断相似之处。候选只代表可能相关。查无足够依据时，保留不确定或自然问一句。工具和结果只供内部回想。';
+        const characterMemoryTool = window.RPHubCharacterMemory.toolDefinition;
+        const characterMemoryRule = '【回想自己的经历】角色在剧情开场以前的完整人生经历（童年、家人、朋友、恋爱、初吻、第一次性经历、旧约定等）只写在角色手写记忆 memory.md 里，不是微信/剧情原文。对方问起或暗指这些旧事，或前情提要/微信原文只有较晚的一次、缺少更早记录时，必须先调用 tool_search_character_memory，用事件本身＋地点/物件/感受/日期等具体关键词查（例：“第一次 发生关系 痛 酒店”），查不到就换同义词或去掉可能记错的地点再查；不要只搜原文，也不要把前情提要或原文里最近一次当成第一次。理解本轮话语和附件在当下的用途；动物、梗图或单纯的画面类比可直接结合上下文理解。无需等对方说出“记得”或直接提出查询。人物照片先沿用已有归属或完成必要的身份核对。认出自己以后，若拍摄经历可能关系到话里的意思，先核对日记。比较当时和现在的起因、说过的话、动作和结果，判断相似之处。候选只代表可能相关。查无足够依据时，保留不确定或自然问一句。工具和结果只供内部回想。';
         const rememberedReplyRule = '【接住对方话里的意思】如果对方借旧事或旧照片来比眼下，且你已认出他指的是哪次，最终发出的至少一条微信要接住他在比的那件事。可以接他的梗、说两次像在哪，或者反驳他比得不对。用一处与眼下有关的真实往事细节，让对方听得出你接的是他的话。说到日记里的地点、在场者和动作时，以“那次”“上回”的口吻说。眼下只用当前剧情支持的地点、在场者和动作；对方猜测你在哪里或在做什么时，先当作待回答的猜测。照片看起来怎样可以顺带说。只聊画面时按画面聊，候选对不上时保留不确定。台词用你平常的说话方式。';
         const implicitRecallRule = '【含蓄提及往事】对方的试探、反问或玩笑可以指向那次经历。这句话里的猜测仍未确认。回复中每一项声称今天已发生的事，都要能在当前剧情中找到依据。若你掌握的细节只出现在日记里，就把它说成上次发生的事。眼下情况仍不清楚时，可以接住往事或问对方现在想做什么。';
 
@@ -2248,16 +2241,21 @@
                 const playerText = pending.filter(item => item.type === 'text').map(item => String(item.content || ''));
                 const photos = [...(mediaContext?.freshImages || []), ...(__s.getWechatFollowupImages?.() || [])];
                 const prior = wechatTimeline.value.findLast(item => item.channel === 'wechat' && item.role === 'user' && item.type === 'text' && !pending.includes(item));
-                const [memoryContext, matchedPhotos] = await Promise.all([
+                const [memoryContext, matchedPhotos, memoryRange] = await Promise.all([
                     diary.contextForTurn(characterMemory, {
                         query: pending.some(item => item.type !== 'text') ? playerText.join('\n') : playerText.at(-1) || '',
                         previous: playerText.at(-2) || String(prior?.content || ''),
                         storyTime
                     }),
-                    diary.matchPhotos(characterMemory, photos, storyTime)
+                    diary.matchPhotos(characterMemory, photos, storyTime),
+                    diary.toolRange(characterMemory)
                 ]);
                 assertRequest();
-                messages.splice(1, 0, { role: 'system', content: [memoryContext.content, characterMemoryRule].filter(Boolean).join('\n') });
+                const rangeText = [memoryRange?.from, memoryRange?.to].filter(Boolean).join(' 至 ');
+                const memoryRangeRule = rangeText
+                    ? `【角色记忆范围】手写记忆 memory.md 的范围是 ${rangeText}，要搜索其中的角色旧事时调用 tool_search_character_memory；${memoryRange?.to ? `只写到 ${memoryRange.to}，此后的微信/RP 互动属于剧情原文，用原文检索工具查；前情提要和原文里最近一次不代表第一次。` : ''}`
+                    : '【角色记忆范围】要搜索角色手写记忆 memory.md 时，调用 tool_search_character_memory；前情提要和原文里最近一次不代表第一次。';
+                messages.splice(1, 0, { role: 'system', content: [memoryContext.content, memoryRangeRule, characterMemoryRule].filter(Boolean).join('\n') });
                 hasDiaryEvidence = memoryContext.hasRelevantEntries || matchedPhotos.length > 0;
                 implicitRecall = memoryContext.implicitRecall;
                 if (matchedPhotos.length) {
@@ -2292,7 +2290,7 @@
             const historyTools = __s.historyRetrievalTools?.() || [];
             const historyBudget = __s.createHistoryRetrievalBudget?.();
             if (historyBudget) historyBudget.unlimitedCalls = true;
-            let tools = [...(__s.wechatImageTools?.(mediaContext) || []), ...documentTools, ...(__s.geographyTools?.('wechat') || []), ...historyTools, ...(diary ? [characterMemoryTool] : [])];
+            let tools = [...(diary ? [characterMemoryTool] : []), ...(__s.wechatImageTools?.(mediaContext) || []), ...documentTools, ...(__s.geographyTools?.('wechat') || []), ...historyTools];
             let result;
             let sendingInfo = null;
             let replyCorrections = 0;

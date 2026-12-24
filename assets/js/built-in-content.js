@@ -267,11 +267,19 @@ year 2025, textless version, {{petite,loli}}, Petite figure, no text, The image 
     }));
 
     // 短任务紧邻当前玩家输入，避免长背景与准备对话盖过本轮续写对象；不重复完整边界。
-    const buildRpTurnTaskPrompt = ({ userName, characterName, hasWechatOriginals = false, agencyControls = {}, wechatToolNames = [] } = {}) => {
+    const buildRpTurnTaskPrompt = ({ userName, characterName, hasWechatOriginals = false, agencyControls = {}, wechatToolNames = [], memoryToolNames = [], memoryTimeRange = null } = {}) => {
         const controls = normalizePlayerAgencyControls(agencyControls);
         const player = String(userName || '玩家').trim();
         const character = String(characterName || '角色').trim();
         const hasWechatTool = Array.isArray(wechatToolNames) && wechatToolNames.length > 0;
+        const memoryFrom = String(memoryTimeRange?.from || '').trim();
+        const memoryTo = String(memoryTimeRange?.to || '').trim();
+        const memoryWindow = [memoryFrom, memoryTo].filter(Boolean).join(' 至 ');
+        const memoryToolReminder = Array.isArray(memoryToolNames) && memoryToolNames.length > 0
+            ? memoryWindow
+                ? `重要记忆检索：角色在剧情开场前的经历（第一次、初吻、童年、旧约定、在一起多久等）只写在角色手写记忆 memory.md（${memoryWindow}），涉及这些旧事或前情提要与设定对不上时，必须在回答前调用 ${memoryToolNames.join('、')} 核对；前情提要和原文只有开场之后的记录，最近一次不代表第一次（前情提要不绝对代表角色首次做某件事情），不要只查历史原文就推断${memoryTo ? `。手写记忆只写到 ${memoryTo}，此后的 RP/微信互动属于剧情原文，回顾原文用历史原文工具` : ''}`
+                : `重要记忆检索：角色过去的重要经历只写在角色手写记忆 memory.md，涉及这些旧事时必须在回答前调用 ${memoryToolNames.join('、')} 核对，前情提要不绝对代表角色首次做某件事情，不要只查历史原文就推断`
+            : '';
         const focus = [
             controls.mainCharacter ? `「${character}」` : '',
             controls.npc ? '其他人物' : ''
@@ -323,7 +331,7 @@ year 2025, textless version, {{petite,loli}}, Petite figure, no text, The image 
         return [
             '<rp_turn_task>',
             ...taskLines,
-            '工具提醒：需要给玩家发送消息时记得调用 tool_wechat；需要回顾历史时记得调用 tool_search_history / tool_read_history / tool_read_history_day；需要更新地理位置时记得调用 tool_geo。',
+            `工具提醒：${memoryToolReminder ? memoryToolReminder + '；' : ''}需要给玩家发送消息时记得调用 tool_wechat；需要回顾历史原文时记得调用 tool_search_history / tool_read_history / tool_read_history_day 搜索核对；需要更新地理位置时记得调用 tool_geo。`,
             hasWechatOriginals
                 ? '【本轮历史来源】历史微信原文已单列，旧微信只可引用其中或原文检索实际返回的记录。'
                 : '【本轮历史来源】初始上下文没有单列的历史微信原文。摘要提过联系只支持事件大意，不展示或补造旧聊天气泡；具体旧消息须先取得原文检索依据。玩家本轮明确提供的已发送原话仍按原方向承接。',
@@ -541,7 +549,7 @@ year 2025, textless version, {{petite,loli}}, Petite figure, no text, The image 
             '<active_tools>',
             '工具通过 API 的原生 function tool_calls 调用，参数为 JSON 对象；不要在正文、思考或代码块中模拟工具调用。',
             `当前策略：${aggressivenessLabel}。${reminder}`,
-            `本轮最多进行 ${maxRounds} 轮工具调用，每次最多 5 项。取得所需结果后停止调用，继续正式回复。`,
+            '本轮工具调用不设轮数上限，可连续多轮调用，每次可并行多项；取得所需结果后再写正式回复。',
             hasRetrieval
                 ? '检索工具的 query 填具体关键词或真实网页 URL。'
                 : '',
@@ -750,7 +758,7 @@ image###英文Tag###
     const activeTools = Object.freeze({
             types: Object.freeze({ keyword: 'keyword_dialogue', web: 'web_search', random: 'random_number', wechat: 'wechat_message' }),
             resultCount: Object.freeze({ min: 5, default: 5, max: 10, version: 4 }),
-            maxAutoContinue: 4,
+            maxAutoContinue: Infinity,
             aggressiveness: Object.freeze({
                 force: 'force',
                 adaptive: 'adaptive',

@@ -261,6 +261,7 @@ const app = createApp({
         __sections.worldSession(__s);
         __sections.chatMap(__s);
         __sections.storyAdvisor(__s);
+        __sections.characterMemoryTools(__s);
 
         return {
             readRpChatImageBlob: __s.readRpChatImageBlob, isPreparingChatImages: __s.isPreparingChatImages,

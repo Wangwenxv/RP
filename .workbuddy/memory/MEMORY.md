@@ -38,5 +38,13 @@
   `card/build-preview.cjs`（扫卡按 mtime 倒序内联生成 preview.html）、`card/view.cmd` 一键。
   preview.html/manifest.json 是生成物且含卡正文，必须留在 .gitignore。`window.__CARD_API__` 供测试断言。
   验证：tools/refactor/shot-card-viewer.cjs 21/21。详见 docs/card-viewer.md。
+- （2026-12-24 已完成）RP 正文接入角色日记检索 + 记忆时间 + 旧记忆按需化：
+  `character-memory.js` 共享 `toolDefinition` 与 `toolRange`（范围=日记最早条目 至 `memoryTime` 记忆截止时间，默认取最后一条，不随剧情时间；之后互动属剧情原文用历史原文工具）；
+  新增 `app/38-character-memory-tools.js` 暴露 `tool_search_character_memory`（条件暴露、每轮最多 4 次、重置钩子），
+  `15` 传 `memoryToolNames`/`memoryTimeRange`，`18` 有 `character_memory` 执行分支，`25` 微信追加【角色记忆时间】行。
+  自动预查只保留前七天窗口 + 明确回忆词/日期；普通消息/问句不再自动带出窗口外旧日记（由模型调工具检索）。
+  提示词以「角色重要记忆」置顶并强调前情提要最近一次不代表第一次；记忆检索去停用词+同义词+线索补全；RP 主动工具与历史原文/地理/记忆调用不设次数上限（历史原文去掉 12000 结果字符预算，地理保留 12000 资料预算）。已验证 qwen3.7-plus 会先调 tool_search_character_memory 命中 2024.09.05。
+  验证：`test-character-memory-rp-tool.cjs` 7/7、`test-history-retrieval.cjs` 16/16、相关回归 164/164、`smoke-character-memory-rp.cjs` 5/5。
+  详见 docs/history-retrieval-and-debug.md §6。
 - 待办：北三路西侧通路/师苑性质/教学楼 D—C—B—A 连廊待用户确认；RP 正文回合仍未接入附件工具
   （`tool_grep` 可复用 `RPHubWeChatSearch.scan`）；检索目前是线性扫描，可考虑 Worker + 块级倒排。

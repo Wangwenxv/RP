@@ -41,30 +41,28 @@ test('按剧情日筛选近况，今天和昨天不会错位，推进后不拿�
     assert.equal(select('你记得3月9日发生了什么吗？', '2025-03-08').events.length, 0);
 });
 
-test('具体旧事召回原句，模糊问题等线索，眼下的新提议保持日常对话', () => {
+test('明确回忆问句召回原句，普通问句不自动翻旧日记，眼下提议保持日常对话', async () => {
     assert.equal(select('你还记得以前你帮我修链条那次吗？').events[0].label, '2019.05.09');
-    assert.match(select('生日那支钢笔是在哪儿拿到的？').events[0].text, /门缝底下有个盒子/);
-    assert.ok(select('那把钢笔是不是在湖边送的？').events.some(event => /门缝底下/.test(event.text)));
+    assert.equal(select('生日那支钢笔是在哪儿拿到的？'), null);
+    assert.equal(select('那把钢笔是不是在湖边送的？'), null);
+    const remembered = await memory.lookup({ markdown }, '生日 钢笔 门缝', at('2025-03-11'));
+    assert.ok(remembered.entries.some(entry => entry.date === '2023.12.16' && /门缝底下有个盒子/.test(entry.text)));
     assert.equal(select('你还记得那次吗？').events.length, 0);
     assert.equal(select('你还记得那次吗？', '2025-03-11', '我刚才说的是链条掉了。').events[0].label, '2019.05.09');
     assert.equal(select('想不想喝奶茶？'), null);
 });
 
-test('随口提到已标注的人能召回身份，按剧情日和具体称呼限制命中', async () => {
-    const message = '昨天黄老师给我发消息了';
-    const picked = select(message);
-    assert.equal(picked.mode, 'cue');
-    assert.equal(picked.events.length, 1);
-    assert.match(picked.events[0].text, /班主任黄老师/);
-    assert.match(picked.events[0].text, /黄老师教语文/);
+test('随口提到旧人不自动带入，明确问起才召回', async () => {
+    assert.equal(select('昨天黄老师给我发消息了'), null);
+    const asked = select('你还记得黄老师吗？');
+    assert.equal(asked.mode, 'recall');
+    assert.ok(asked.events.some(event => /黄老师/.test(event.text)));
     assert.equal(select('昨天有个老师给我发消息了'), null);
-    assert.equal(select(message, '2012-08-31'), null);
-    assert.ok(select('昨天黄老师给我发消息了？').events.some(event => /黄老师教语文/.test(event.text)));
-    const prompt = await memory.prompt({ markdown }, { query: message, storyTime: at('2025-03-11') });
-    assert.match(prompt, /班主任黄老师/);
-    assert.match(prompt, /新消息是现在才听到的/);
+    const prompt = await memory.prompt({ markdown }, { query: '昨天黄老师给我发消息了', storyTime: at('2025-03-11') });
+    assert.doesNotMatch(prompt, /班主任黄老师/);
     assert.match(prompt, /前七天/);
-    assert.doesNotMatch(prompt.split('提到的往事')[1], /线索：|音乐节/);
+    const recalled = await memory.prompt({ markdown }, { query: '你还记得黄老师吗？', storyTime: at('2025-03-11') });
+    assert.match(recalled, /班主任黄老师/);
 });
 
 test('普通消息带前七天的完整日记，过期后自然退场，精确回忆同一事件只带一次', async () => {
@@ -92,7 +90,7 @@ test('普通消息带前七天的完整日记，过期后自然退场，精确�
     assert.doesNotMatch(yesterday, /2025-03-0[4-9]|2025-03-11/);
 });
 
-test('每段日记都写了线索，线索不串段，随口提到也能认出来', () => {
+test('每段日记都写了线索，线索不串段，明确回忆时才按线索召回', () => {
     const missing = events.filter(event => !event.cues?.length).map(event => event.label);
     assert.equal(missing.length, 0, `缺线索：${missing.join('、')}`);
     for (const event of events) {
@@ -102,10 +100,12 @@ test('每段日记都写了线索，线索不串段，随口提到也能认出�
         assert.doesNotMatch(event.text, /线索\s*[：:]/);
     }
     assert.ok(events.filter(event => event.cues.includes('日本旅行')).length > 1);
-    assert.equal(select('你爷爷的事你还想说吗？').events[0].label, '2023.05');
-    assert.equal(select('我把车链子骑掉了').events[0].label, '2019.05.09');
-    assert.equal(select('你现在还写日记吗').events[0].label, '2024.01.01');
-    assert.equal(select('七个月了').events[0].label, '2025.03.04');
+    assert.equal(select('你还记得你爷爷的事吗？').events[0].label, '2023.05');
+    // 日常句子里提到线索词不再自动翻出旧日记，旧记忆由工具检索按需带入
+    assert.equal(select('你爷爷的事你还想说吗？'), null);
+    assert.equal(select('我把车链子骑掉了'), null);
+    assert.equal(select('你现在还写日记吗'), null);
+    assert.equal(select('七个月了'), null);
 });
 
 test('v3 角色卡的链接可导入导出，其他角色没有默认记忆，上传可随卡保存', async () => {
@@ -138,18 +138,31 @@ test('照片代词不会误召回其他照片，具体视觉线索可搜线索�
     assert.equal((await memory.lookup({ markdown }, '这张照片', at('2025-03-11'))).status, 'empty');
 });
 
-test('口语中的两处独特细节能预查旧事，普通近况不带出低置信度旧事', async () => {
+test('口语暗指旧事不再自动预查，旧记忆只在按需检索时返回', async () => {
     const query = '你又打算一个人坐靠门那把小凳子，等我自己找过去啊';
-    const selection = select(query);
-    assert.equal(selection.mode, 'implicit');
-    assert.equal(selection.events[0].label, '2024.11.30');
-    assert.equal(select(query + '？').events[0].label, '2024.11.30');
+    assert.equal(select(query), null);
     const inContext = await memory.contextForTurn({ markdown }, { query, storyTime: at('2025-03-11') });
-    assert.equal(inContext.hasRelevantEntries, true);
-    assert.equal(inContext.implicitRecall, true);
-    assert.match(inContext.content, /可能暗指的往事（只说明当时发生过什么）.*\n\[2024\.11\.30\]/);
-    assert.equal(select('今天作业写完了'), null);
+    assert.equal(inContext.hasRelevantEntries, false);
+    assert.equal(inContext.implicitRecall, false);
+    assert.doesNotMatch(inContext.content, /2024\.11\.30/);
+    assert.match(inContext.content, /前七天/);
+    const retrieved = await memory.lookup({ markdown }, query, at('2025-03-11'));
+    assert.equal(retrieved.entries[0].date, '2024.11.30');
     assert.equal(select(query, '2024-11-29'), null);
+});
+
+test('剧情到 3 月 25 日后，日常消息不再默认带出 3.03–3.10 的旧日记', async () => {
+    const late = at('2025-03-25');
+    for (const query of ['我回宿舍了', '我买了橘子回来', '下雨了', '刚才去操场走了两圈', '你吃了吗？', '今天下雨了吗？', '外面风大不大？', '你回宿舍了吗？']) {
+        assert.equal(select(query, '2025-03-25'), null, query);
+        const ctx = await memory.contextForTurn({ markdown }, { query, storyTime: late });
+        assert.equal(ctx.content, '', query);
+    }
+    // 玩家明确回忆或提到日期时仍直接带回对应往事；工具检索随时可用
+    assert.match(await memory.prompt({ markdown }, { query: '你还记得音乐节吗？', storyTime: late }), /2025\.03\.09/);
+    assert.match(await memory.prompt({ markdown }, { query: '2024 年 10 月 28 日发生了什么？', storyTime: late }), /2024\.10\.28/);
+    const searched = await memory.lookup({ markdown }, '粉紫色球衣 头发被风吹乱', late);
+    assert.equal(searched.entries[0].date, '2024.10.28');
 });
 
 test('照片按原始字节匹配日记，改名不影响匹配，未来日期不提供', async () => {

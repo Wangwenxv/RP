@@ -3,12 +3,20 @@
     const day = 86400000;
     const maxSize = 160000;
     const recentDays = 7;
+    const toolDefinition = {
+        type: 'function',
+        function: {
+            name: 'tool_search_character_memory',
+            description: '按具体关键词查当前角色的手写日记（剧情开场前的角色手写记忆 memory.md）：包含童年、家人、朋友、恋爱、初吻、第一次性经历、旧约定、去过的地方等。玩家问起或暗指这些旧事，或前情提要/历史原文只有较晚的一次、缺少更早记录时，必须先调用本工具，用事件本身＋地点/物件/感受/日期等具体关键词查（例：第一次 发生关系 痛 酒店）。本工具只查 memory.md；剧情开场后的 RP/微信互动原文才用历史原文工具。',
+            parameters: { type: 'object', properties: { query: { type: 'string', minLength: 2, maxLength: 180 } }, required: ['query'], additionalProperties: false }
+        }
+    };
     const datePattern = '(\\d{4})[.-](\\d{1,2})(?:[.-](\\d{1,2}))?';
     const heading = new RegExp(`^(?:#{1,6}\\s+)?(${datePattern})(?:\\s*([—–~～至])\\s*(${datePattern})|(以前))?(?:\\s*[｜|：:]\\s*(.+))?\\s*$`);
     const recentQuestion = /今天|昨天|前天|最近|近来|这(?:两|几)天|这一周|这周|本周|上周|近况/;
     const recallQuestion = /记得|想得起来|想起|回忆|忘了|之前|以前|当年|小时候|那次|那会儿|当时|上次|发生过/;
     const recentAction = /干(?:嘛|啥|了什么|什么)|做(?:了什么|了啥|什么|了些)|忙|过得|还好吗|怎么样|怎样|(?:都|有)(?:什么|哪些)(?:事|安排)|有啥|吃(?:了|的)?什么|去哪|有(?:什么)?新鲜事|说说|聊聊|近况/;
-    const specificQuestion = /[?？]|呢[。！!\s]*$|哪[儿里个天年次]|有没有|是什么|\d{1,2}[月.-]\d{1,2}/;
+    const dateMention = /(?:\d{4}\s*年|\d{1,2}\s*[月.-]\s*\d{1,2})/;
     const currentChoice = /想不想|要不要|可不可以|能不能|方不方便|有没有空|明天|后天/;
     const lastOuting = /上次.{0,8}(?:一起|见面).{0,8}(?:去哪|做了什么|干了什么)/;
     const linkedMemories = new Map();
@@ -17,15 +25,20 @@
     const diaryDate = /^\d{4}\.\d{2}\.\d{2}$/;
     const sha256 = /^[a-f0-9]{64}$/;
 
+    const normalizeMemoryTime = value => typeof value === 'string'
+        ? value.replace(/\s+/g, ' ').trim().slice(0, 60) : '';
+
     function normalize(source) {
         if (!source || typeof source !== 'object') return null;
+        const memoryTime = normalizeMemoryTime(source.memoryTime);
+        const timeField = memoryTime ? { memoryTime } : {};
         const markdown = typeof source.markdown === 'string' ? source.markdown.trim() : '';
         if (markdown && markdown.length <= maxSize) {
-            return { markdown, ...(typeof source.name === 'string' ? { name: source.name.slice(0, 120) } : {}) };
+            return { markdown, ...(typeof source.name === 'string' ? { name: source.name.slice(0, 120) } : {}), ...timeField };
         }
         // 链接随卡分发，只允许项目 card/ 下的相对 Markdown 路径。
         const src = typeof source.src === 'string' ? source.src.trim() : '';
-        return src.length <= 240 && /^card\/(?:[\p{L}\p{N}_-]+\/)*[\p{L}\p{N}_. -]+\.md$/iu.test(src) ? { src } : null;
+        return src.length <= 240 && /^card\/(?:[\p{L}\p{N}_-]+\/)*[\p{L}\p{N}_. -]+\.md$/iu.test(src) ? { src, ...timeField } : null;
     }
 
     const dateText = (year, month, date) => `${year}-${String(month).padStart(2, '0')}-${String(date).padStart(2, '0')}`;
@@ -145,7 +158,7 @@
 
     function segments(query) {
         const topic = query.toLowerCase().slice(0, 350)
-            .replace(/这张照片|那张照片|这张图|那张图|你还记得|还记得|记不记得|你记得|我记得|记得|你知道|想起|回忆|之前|以前|当年|时候|那一次|那次|当时|上次|那天|什么|是不是|有没有|吗|你说|跟我|说说|一下|到底|怎么|为什么|第[一二三]次|在哪儿|在哪里|哪个|那件事|关于|就是|来着|我们俩|我们|那[支本辆把封个件]|的事|借我|给我|我给|你给/g, ' ');
+            .replace(/这张照片|那张照片|这张图|那张图|你还记得|还记得|记不记得|你记得|我记得|记得|你知道|想起|回忆|之前|以前|当年|时候|那一次|那次|当时|上次|那天|什么|是不是|有没有|吗|你说|跟我|说说|一下|到底|怎么|为什么|多久了|多久|多长时间|什么时候|几岁|多大|哪年|哪一天|在哪儿|在哪里|哪个|那件事|关于|就是|来着|我们俩|我们|那[支本辆把封个件]|的事|借我|给我|我给|你给/g, ' ');
         const chunks = topic.match(/[\p{Script=Han}]+|[\p{L}\d]{2,}/gu) || [];
         const terms = new Set();
         for (const chunk of chunks) {
@@ -157,14 +170,30 @@
         return [...terms].filter(term => !/^(那是|那会|好像|记不|是你|是我|我俩|去过|发生|还去|那回|有件|有点|知道|记忆|当时|小孩)$/.test(term));
     }
 
+    // 手写记忆里的同义说法（民宿≈酒店、破处≈第一次）会一起参与匹配。
+    const synonymGroups = [
+        ['民宿', '酒店', '宾馆', '旅馆', '客栈', '房间'],
+        ['做爱', '发生关系', '性关系', '性行为'],
+        ['破处', '初夜', '第一次'],
+        ['初吻', '接吻', '亲吻']
+    ];
+    const expandTerms = terms => {
+        const out = new Set(terms);
+        for (const group of synonymGroups) {
+            if (group.some(term => out.has(term))) group.forEach(term => out.add(term));
+        }
+        return [...out];
+    };
+
     function search(events, query, terms = segments(query), includeCues = false) {
+        if (includeCues) terms = expandTerms(terms);
         const haystacks = events.map(event => [event.label, event.title, event.text, ...(includeCues ? event.cues || [] : [])].join('\n').toLowerCase());
         const lowerQuery = query.toLowerCase();
         const weighted = terms.map(term => {
             const hits = haystacks.filter(text => text.includes(term)).length;
             return { term, hits, score: hits ? (term.length - 1) ** 2 / Math.sqrt(hits) : 0 };
         }).filter(term => term.score > 0);
-        const date = query.match(/(?:(\d{4})[年.-])?(\d{1,2})[月.-](\d{1,2})(?:日|号|\b)/);
+        const date = query.match(/(?:(\d{4})\s*[年.-]\s*)?(\d{1,2})\s*[月.-]\s*(\d{1,2})(?:\s*[日号]|\b)/);
         return events.map((event, index) => {
             const hits = weighted.filter(({ term }) => haystacks[index].includes(term));
             const eventDate = event.date === null ? null : new Date(event.date);
@@ -172,7 +201,9 @@
                 && eventDate.getUTCMonth() + 1 === Number(date[2]) && eventDate.getUTCDate() === Number(date[3]);
             // Nested fragments such as 印花 and 色印花 are one piece of evidence.
             const distinctHits = includeCues ? hits.filter(hit => !hits.some(other => other.term !== hit.term && other.term.includes(hit.term))) : hits;
-            const cueHits = includeCues ? (event.cues || []).filter(cue => lowerQuery.includes(cue)) : [];
+            const cueHits = includeCues ? [...new Set((event.cues || []).filter(cue =>
+                lowerQuery.includes(cue) || terms.some(term => term.length >= 2 && cue.includes(term))
+            ))] : [];
             const score = distinctHits.reduce((sum, hit) => sum + hit.score, dated ? 14 : 0)
                 + cueHits.reduce((sum, cue) => sum + Math.min(3, cue.length - 1), 0);
             const strong = dated || cueHits.length || distinctHits.some(hit => hit.score >= 1 || hit.hits <= 2) || distinctHits.length >= 3;
@@ -194,14 +225,10 @@
         const text = query.toLowerCase();
         const cues = available.filter(event => event.cues?.some(cue => text.includes(cue))).slice(0, 3);
         const asksRecall = recallQuestion.test(query);
-        const focus = asksRecall || (specificQuestion.test(query) && !currentChoice.test(query));
-        if (!focus && currentChoice.test(query)) return null;
-        if (!focus) {
-            if (cues.length) return { mode: 'cue', events: cues };
-            const [best, runnerUp] = search(available, query, undefined, true);
-            return best?.distinctive && best.score > (runnerUp?.score || 0) * 1.35
-                ? { mode: 'implicit', events: [best.event] } : null;
-        }
+        const focus = asksRecall || dateMention.test(query);
+        if (!focus || currentChoice.test(query) && !asksRecall) return null;
+        // 普通日常消息只随前七天窗口带入，不自动翻旧日记；窗口外的往事改由模型按需调用
+        // tool_search_character_memory，只有玩家明确回忆（记得/之前/那次…）或提到日期时才直接带入。
         const terms = segments(query);
         let results = search(available, query, terms);
         if (!results.length && !terms.length && asksRecall && previous && /那(?:次|天|件事|个|回)|之前说的/.test(query)) results = search(available, previous);
@@ -280,6 +307,18 @@
         };
     }
 
+    // 手写记忆自身的时间范围：日记文件最早一条 → 记忆截止时间（memoryTime，留空取日记最后一条）。
+    // 之后从开场衔接的 RP/微信互动属于剧情原文，由历史原文工具检索，不在这份文件里。
+    async function toolRange(source) {
+        const binding = normalize(source);
+        if (!binding) return null;
+        const { events } = await load(binding);
+        const from = events[0]?.label || '';
+        const to = binding.memoryTime || events.at(-1)?.label || '';
+        if (!from && !to) return null;
+        return { ...(from ? { from } : {}), ...(to ? { to } : {}) };
+    }
+
     const prompt = async (source, options) => (await contextForTurn(source, options)).content;
-    window.RPHubCharacterMemory = Object.freeze({ normalize, parse, select, prompt, contextForTurn, lookup, matchPhotos, maxSize });
+    window.RPHubCharacterMemory = Object.freeze({ normalize, parse, select, prompt, contextForTurn, lookup, matchPhotos, toolRange, maxSize, toolDefinition });
 })();

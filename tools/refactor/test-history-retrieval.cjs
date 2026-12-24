@@ -104,20 +104,30 @@ test('异步载入/搜索中途切分支或中止，不返回旧原文，也不�
   const other = harness(); seed(other); const controller = new AbortController(); controller.abort();
   await assert.rejects(other.search('钥匙', undefined, controller.signal), error => error.name === 'AbortError');
 });
-test('同轮重复、调用次数和实际结果字符预算有界；超额结果不授予原文ID', async () => {
-  const h = harness(); seed(h); await h.search('钥匙'); await assert.rejects(h.search('钥匙'), /已经取得/);
-  await h.search('周五'); await h.search('留宿'); await assert.rejects(h.search('归还'), /最多四次/);
-  const budget = h.s.createHistoryRetrievalBudget(); budget.used = 11999;
-  await assert.rejects(h.search('钥匙', budget), /12000 字符预算/); assert.equal(budget.records.size, 0);
+test('同轮重复参数仍拒绝且不授予原文ID；调用次数与结果字符不设上限', async () => {
+  const h = harness(); seed(h);
+  const budget = h.s.createHistoryRetrievalBudget();
+  await h.search('钥匙', budget); await assert.rejects(h.search('钥匙', budget), /已经取得/);
+  for (let i = 0; i < 8; i++) await h.search('不存在的词' + i, budget);
+  assert.equal(budget.calls, 10);
+  for (const query of ['周五', '留宿', '归还', '抽屉']) await h.search(query, budget);
+  assert.equal(budget.calls, 14);
+  budget.used = 500000;
+  assert.equal((await h.search('周五', h.s.createHistoryRetrievalBudget())).status, 'ok');
+  assert.equal((await h.search('留宿', h.s.createHistoryRetrievalBudget())).status, 'ok');
 });
-test('微信允许超过四次原文检索，字符预算仍有效且RP次数限制保留', async () => {
+test('微信与RP都不限制原文检索次数和结果字符，提示明确只查开场后的原文', async () => {
   const h = harness(); seed(h); const budget = h.s.createHistoryRetrievalBudget(); budget.unlimitedCalls = true;
   for (let i = 0; i < 8; i++) await h.search('不存在的词' + i, budget);
   assert.equal(budget.calls, 8);
-  assert.match(h.s.buildHistoryRetrievalPrompt('wechat'), /不限制检索\/读取次数/);
-  assert.match(h.s.buildHistoryRetrievalPrompt('rp'), /最多四次/);
-  budget.used = 12000;
-  await assert.rejects(h.search('钥匙', budget), /12000 字符预算/);
+  for (const channel of ['wechat', 'rp']) {
+    const prompt = h.s.buildHistoryRetrievalPrompt(channel);
+    assert.match(prompt, /不限制检索\/读取次数与结果总字符/);
+    assert.match(prompt, /只查剧情开场之后的 RP\/微信原文，开场以前的角色经历在角色手写记忆 memory\.md/);
+    assert.doesNotMatch(prompt, /最多四次/);
+  }
+  budget.used = 500000;
+  assert.equal((await h.search('钥匙', budget)).status, 'ok');
 });
 test('参数拒绝跨角色字段、非法渠道/范围和未知工具；关闭检索保留旧工具，按需工具不被强制调用', async () => {
   const h = harness(); seed(h); const tools = h.s.getEnabledActiveTools();
@@ -205,7 +215,7 @@ test('独立消息的倒叙按首行日期读取，同一条消息内部的日�
   assert.match(now.results[1].text, /这是同一条回复里的补叙/);
 });
 
-test('日期页可连续读完长原文，不切断表情或跳过记录，并复用会话与结果预算', async () => {
+test('日期页可连续读完长原文，不切断表情或跳过记录，并复用会话预算', async () => {
   const h = harness();
   const text = '【2025年03月23日 11时】\n' + '😺"\\\n'.repeat(640) + '末句藏在原文里。';
   h.s.chatHistory.value = [{ id: 'long', role: 'assistant', content: text },
@@ -222,8 +232,8 @@ test('日期页可连续读完长原文，不切断表情或跳过记录，并�
   assert.ok(pages.length > 2);
   assert.ok(pages.every(part => !/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/.test(part.text)));
   assert.equal(pages.at(-1).recordId, 'rp:next');
-  const budget = h.s.createHistoryRetrievalBudget(); budget.used = 11999;
-  await assert.rejects(h.day(args, budget), /12000 字符预算/);
+  const budget = h.s.createHistoryRetrievalBudget(); budget.used = 500000;
+  assert.equal((await h.day(args, budget)).status, 'ok');
   const outdated = h.s.createHistoryRetrievalBudget(); h.scope('branch-b');
   await assert.rejects(h.day(args, outdated), { name: 'AbortError' });
 });

@@ -1239,7 +1239,9 @@
                 this.readingMemory = true;
                 try {
                     if (file.size > memory.maxSize * 4) throw new Error('记忆文件太大');
-                    const value = memory.normalize({ name: file.name, markdown: await file.text() });
+                    const value = memory.normalize({
+                        name: file.name, markdown: await file.text(), memoryTime: draft.characterMemory?.memoryTime || ''
+                    });
                     if (!value || !memory.parse(value.markdown).length) throw new Error('请上传带日期段落的 UTF-8 Markdown，正文最多 16 万字符');
                     if (this.show && this.character === draft) this.updateField('characterMemory', value);
                 } catch (error) {
@@ -1247,6 +1249,13 @@
                 } finally {
                     if (this.character === draft) this.readingMemory = false;
                 }
+            },
+            setMemoryTime(value) {
+                const memory = window.RPHubCharacterMemory;
+                const current = this.character?.characterMemory;
+                if (!memory || !current) return;
+                const next = memory.normalize({ ...current, memoryTime: value });
+                if (next) this.updateField('characterMemory', next);
             }
         },
         template: `
@@ -1311,7 +1320,7 @@
                         </div>
                         <div v-if="tab === 'imageReferences'" class="animate-fade-in"><image-reference-editor :model-value="character.imageReferences || []" @update:model-value="updateField('imageReferences', $event)"></image-reference-editor></div>
                         <div v-if="tab === 'characterMemory'" class="animate-fade-in space-y-3">
-                            <p class="text-sm text-gray-600">RP 和微信默认带上剧情当天之前七天的日记正文，提到旧事时补相关段落。每段用独立日期开头，例如 2025.03.09。</p>
+                            <p class="text-sm text-gray-600">RP 和微信默认只带剧情当天之前七天的日记正文；窗口外的旧记忆不会自动带入，由模型调用 tool_search_character_memory 按需检索（玩家明确回忆或提到日期时仍直接带回对应段落）。每段用独立日期开头，例如 2025.03.09。可设置「记忆截止时间」（手写记忆写到哪一天，默认取记忆文件最后一条的日期，例如 2025.03.10）。提示词的检索范围是「记忆文件最早条目 至 记忆截止时间」；从剧情开场（如 2025.03.11）之后的 RP/微信互动属于剧情原文，不在这份 memory.md 里，由历史原文工具检索。</p>
                             <div v-if="character.characterMemory" class="flex items-center justify-between gap-3 rounded-xl border border-gray-200 bg-white p-3 text-sm">
                                 <span class="break-all">{{ character.characterMemory.name || character.characterMemory.src || '已导入记忆' }}</span>
                                 <button type="button" class="wx-ghost shrink-0" :disabled="readingMemory" @click="updateField('characterMemory', null); memoryError = ''">移除</button>
@@ -1319,6 +1328,12 @@
                             <label class="wx-field"><span>{{ readingMemory ? '正在读取…' : character.characterMemory ? '替换记忆文件' : '导入记忆文件' }}</span>
                                 <input type="file" accept=".md,.markdown,text/markdown" :disabled="readingMemory" @change="importMemory">
                             </label>
+                            <label v-if="character.characterMemory" class="wx-field"><span>记忆截止时间</span>
+                                <input type="text" maxlength="60" placeholder="例如 2025.03.10；留空则取记忆文件最后一条的日期"
+                                    :value="character.characterMemory.memoryTime || ''"
+                                    @change="setMemoryTime($event.target.value)">
+                            </label>
+                            <p v-if="character.characterMemory" class="wx-hint">检索范围 = 记忆文件最早条目（from）至 记忆截止时间（to，留空取最后一条日记日期）；模型会收到「要搜索 from 至 to 的角色手写记忆 memory.md 时调用 tool_search_character_memory」的提醒，截止时间之后的 RP/微信互动属于剧情原文，用原文检索工具查。</p>
                             <p v-if="memoryError" role="alert" class="text-sm text-red-600">{{ memoryError }}</p>
                         </div>
                         <div v-if="tab === 'agency'" class="animate-fade-in space-y-3">

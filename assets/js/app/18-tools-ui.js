@@ -261,7 +261,6 @@
             __s.activeToolHandoffPending.value = false;
             const toolUis = [...requestUis.values()];
             try {
-                if (activeToolDepth >= ACTIVE_TOOL_MAX_AUTO_CONTINUE) throw new Error('已达到本轮工具调用次数上限');
                 __s.activeToolMessages.push(response.assistantMessage);
                 let geographyQueue = Promise.resolve();
                 let imageQueue = Promise.resolve();
@@ -285,7 +284,6 @@
                     let payload, imageParts;
                     try {
                         if (toolAbort.signal.aborted) throw __s.createAbortReason();
-                        if (position >= 5) throw new Error('单次最多执行 5 项工具调用');
                         if (toolCall.error) throw new Error(toolCall.error);
                         const isRpImage = toolCall.tool === __s.rpImageActiveTool;
                         if (!isRpImage && !__s.getEnabledActiveTools().some(tool => tool.callName === call.function.name)) throw new Error('该工具已关闭');
@@ -296,15 +294,17 @@
                         imageParts = imageView?.parts;
                         const results = imageView ? [imageView.result] : toolCall.tool.type === 'history_retrieval'
                             ? [await __s.executeHistoryRetrievalTool(call, toolAbort.signal)]
-                            : toolCall.tool.type === 'geography'
-                            ? [await runGeography(call)]
-                            : isWechat
-                            ? [__s.deliverActiveWechatMessage(toolCall.content, toolCall.image, toolCall.sendAt)]
-                            : isRandom
-                                ? [__s.generateRandomNumberForTool(toolCall.min, toolCall.max)]
-                                : __s.isWebActiveTool(toolCall.tool)
-                                    ? await __s.searchWebByTavilyForTool(toolCall.query, toolCall.tool, toolAbort.signal)
-                                    : __s.searchDialogueByKeywordForTool(toolCall.query, toolCall.tool.resultCount, { excludeMessageId: assistantMessage.id });
+                            : toolCall.tool.type === 'character_memory'
+                                ? [await __s.executeCharacterMemoryTool(call, toolAbort.signal)]
+                                : toolCall.tool.type === 'geography'
+                                    ? [await runGeography(call)]
+                                    : isWechat
+                                        ? [__s.deliverActiveWechatMessage(toolCall.content, toolCall.image, toolCall.sendAt)]
+                                        : isRandom
+                                            ? [__s.generateRandomNumberForTool(toolCall.min, toolCall.max)]
+                                            : __s.isWebActiveTool(toolCall.tool)
+                                                ? await __s.searchWebByTavilyForTool(toolCall.query, toolCall.tool, toolAbort.signal)
+                                                : __s.searchDialogueByKeywordForTool(toolCall.query, toolCall.tool.resultCount, { excludeMessageId: assistantMessage.id });
                         if (toolAbort.signal.aborted) throw __s.createAbortReason();
                         payload = {
                             status: results.length ? 'ok' : 'empty',

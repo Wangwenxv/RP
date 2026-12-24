@@ -4,7 +4,7 @@
     window.RPHubAppSections.historyRetrieval = function (__s) {
         const H = window.RPHubHistoryRetrieval;
         const clock = window.RPHubWeChatTime;
-        const resultBudget = 12000;
+        const resultBudget = Infinity;
         const labels = { tool_search_history: '检索历史原文', tool_read_history: '读取历史原文', tool_read_history_day: '按日期读取原文' };
         const names = new Set(H.definitions.map(tool => tool.function.name));
         const scope = () => __s.getCurrentStoryBranchScopeId();
@@ -22,7 +22,7 @@
             __s.resetHistoryRetrievalBudget();
         };
         __s.buildHistoryRetrievalPrompt = (channel = 'rp') => available()
-            ? '【压缩后的原文检索】前情提要只是概要。已知剧情日期且需要当天经过，直接用 tool_read_history_day，沿 RP 与微信原有顺序读取。需要更多细节时，将 nextCursor 传给同一天同一渠道的下一次调用。只有人物、地点等线索时用 tool_search_history，再用 tool_read_history 按返回 ID 核对原文。依据充分时直接承接。' + (channel === 'wechat' ? '不限制检索/读取次数，' : '最多四次检索/读取，') + `共 ${resultBudget} 字符结果，仅留本轮。日期推定须结合上下文核对。没找到就说无法确认。` + H.evidenceRule : '';
+            ? '【压缩后的原文检索】前情提要只是概要；本工具只查剧情开场之后的 RP/微信原文，开场以前的角色经历在角色手写记忆 memory.md，不在本工具范围。已知剧情日期且需要当天经过，直接用 tool_read_history_day，沿 RP 与微信原有顺序读取。需要更多细节时，将 nextCursor 传给同一天同一渠道的下一次调用。只有人物、地点等线索时用 tool_search_history，再用 tool_read_history 按返回 ID 核对原文。依据充分时直接承接。不限制检索/读取次数与结果总字符，结果仅留本轮。日期推定须结合上下文核对。没找到就说无法确认。' + H.evidenceRule : '';
         const cleanRp = message => {
             let text = window.RPHubUtils.parseCot(String(message.content || '')).main;
             text = __s.stripDisabledImageGenContext(__s.stripNextResponsePrompt(__s.stripUiTemplateContextInjection(text)));
@@ -96,7 +96,7 @@
                 if (!available()) throw new Error('本轮原文检索已关闭或没有可检索的压缩历史');
             };
             check();
-            if (++budget.calls > 4 && !budget.unlimitedCalls) throw new Error('本轮原文检索/读取最多四次');
+            budget.calls += 1;
             const args = H.normalize(call.function.name, JSON.parse(call.function.arguments));
             const key = call.function.name + JSON.stringify(args);
             if (budget.seen.has(key)) throw new Error('本轮已经取得该检索结果，请用已有结果或换更具体的关键词、日期或范围');
@@ -123,7 +123,6 @@
             }
             check();
             const serialized = JSON.stringify(result);
-            if (budget.used + serialized.length > resultBudget) throw new Error(`本轮原文检索结果达到 ${resultBudget} 字符预算，请下一轮再核对`);
             budget.used += serialized.length;
             grants.forEach(record => budget.records.set(record.recordId, record.text));
             return result;

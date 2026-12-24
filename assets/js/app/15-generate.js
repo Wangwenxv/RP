@@ -74,11 +74,15 @@
             startTimer(); // Start timer immediately upon request initiation
 
             // 切角色/分支的 watcher 异步读提要；组装覆盖范围和工具前必须等本作用域加载完成。
+            let memoryRange = null;
             try {
                 await __s.ensureStoryRecapLoaded?.();
                 const character = __s.currentCharacter.value;
                 if (__s.storyRecap?.value?.timelineCut || character.wechatEnabled || character.characterMemory) {
                     await __s.ensureWechatTimelineLoaded?.(false, true);
+                }
+                if (character.characterMemory && window.RPHubCharacterMemory?.toolRange) {
+                    memoryRange = await window.RPHubCharacterMemory.toolRange(character.characterMemory);
                 }
                 assertRequest();
             } catch (error) {
@@ -100,6 +104,8 @@
             const rpImageTurn = options.rpImageTurn || __s.createRpImageTurn();
             const canViewRpImages = activeToolDepth < ACTIVE_TOOL_MAX_AUTO_CONTINUE && __s.hasRpHistoryImages(rpImageTurn);
             const requestTools = canViewRpImages ? [...activeTools, __s.rpImageActiveTool] : activeTools;
+            const memoryTool = requestTools.find(tool => tool.type === 'character_memory');
+            if (memoryTool && memoryRange) memoryTool.memoryRange = memoryRange;
             const rpImageReply = rpImageTurn.fresh.size ? __s.createRpImageReplyReader(rpImageTurn) : null;
 
             // --- Advanced World Info Processing ---
@@ -522,6 +528,8 @@
                     userName: __s.user.name,
                     characterName: __s.currentCharacter.value.name,
                     wechatToolNames: requestTools.filter(__s.isWechatActiveTool).map(tool => tool.callName),
+                    memoryToolNames: requestTools.filter(tool => tool.type === 'character_memory').map(tool => tool.callName),
+                    memoryTimeRange: memoryRange,
                     agencyControls
                 });
                 const contextViewerState = buildContextViewerState({
