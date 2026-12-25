@@ -186,7 +186,7 @@
         __s.wechatClockStamp = wechatClockStamp;
         __s.buildRpStoryClockPrompt = () => (__s.currentCharacter.value?.characterMemory
             || (__s.currentCharacter.value?.wechatEnabled && wechatClock.value.established))
-            ? `【当前剧情钟】${wechatClockStamp.value}。RP与微信共用此时刻，按它和课表判断她此刻在做什么；微信发送时计入短暂的反应和打字时间，打开微信和请求耗时不推进剧情。若本轮确实推进时间，在正文首行写完整公历时标【YYYY年MM月DD日 星期几 HH时MM分】，日期、星期和时刻与实际发生的剧情一致；不要无故跳时或倒退。` : '';
+            ? `【当前剧情钟】${wechatClockStamp.value}。RP与微信共用此时刻，按它和课表判断她此刻在做什么；微信发送时计入短暂的反应和打字时间，打开微信和请求耗时不推进剧情。若本轮确实推进时间，在正文首行写完整公历时标【YYYY年MM月DD日 星期几 HH时MM分】（优先精确到分钟；时间跨度较大或只确定到整点时，可只写到小时，如【YYYY年MM月DD日 星期几 HH时】），先根据上一轮剧情落点估算经过的分钟数再自然推进，日期、星期和时刻与实际发生的剧情一致；不要无故跳时或倒退。` : '';
         const wechatSendTimeLabel = computed(() => wechatSendAt.value
             ? `${wxTime.format(wxTime.parse(wechatSendAt.value), true)} 发送` : '自动计时');
         __s.wechatSendTimeLabel = wechatSendTimeLabel;

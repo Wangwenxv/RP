@@ -146,7 +146,7 @@ const check = (label, value) => { assert.ok(value, label); checks++; console.log
       const rendered = await page.locator('[data-role="assistant"]').last().textContent();
       check(`${stream ? '流式' : '整包'} RP 回复补正星期并显示、保存，微信仍继承时刻`, saved && rendered.includes(stamp));
     }
-    check('实际 RP 请求中的时间戳预设要求写星期', requests.at(-1).messages.some(message => message.content.includes('【2023年08月01日 星期二 07时】')));
+    check('实际 RP 请求中的时间戳预设要求写星期', requests.at(-1).messages.some(message => message.content.includes('【2023年08月01日 星期二 07时20分】')));
     check('Vue 页面无运行时异常', errors.length === 0);
     console.log(`${checks} browser checks passed`);
   } finally { if (browser) await browser.close(); await new Promise(resolve => server.close(resolve)); }

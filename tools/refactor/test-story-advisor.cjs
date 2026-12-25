@@ -191,6 +191,12 @@ test('续写助手使用分条上下文：身份预设、设定、提要、未�
     assert.match(task.content, /不得自由发挥/);
     assert.match(task.content, /重点写/);
     assert.match(task.content, /只输出续写正文/);
+    assert.match(task.content, /正文第一行单独输出当前剧情时间戳/);
+    assert.match(task.content, /【2025年03月25日 星期二 23时20分】/);
+    assert.match(task.content, /精确到分钟/);
+    assert.match(task.content, /只写到小时/);
+    assert.match(task.content, /经过了多少分钟/);
+    assert.match(task.content, /不无故跳时或倒退/);
     assert.equal(request.requestLabel, '续写助手');
     assert.ok(!request.messages.some(message => /^\{"branch"/.test(String(message.content))), '不再发送整块 JSON 素材');
     const second = await ask('你续写一下：陆还是去洗澡了，苏敲了敲门。');
@@ -245,6 +251,23 @@ test('续写结果剥离思考与代码围栏，空回复报错且不写入会�
     await s.runStoryAdvisor();
     assert.equal(s.storyAdvisor.value.error, '模型没有返回续写内容，请重试');
     assert.equal(s.storyAdvisor.value.turns.length, 1);
+});
+
+test('续写首行时间戳自动补正星期，并保留到分钟的时刻', async () => {
+    const { s } = createAdvisor();
+    s.storyAdvisor.value.focus = '续写一下：他推门进来。';
+    s.requestTrackedChatCompletion = async () => ({ content: '【2025年03月25日 23时20分】\n\n他推门进来，把手里的袋子放在桌上。' });
+    await s.runStoryAdvisor();
+    assert.equal(s.storyAdvisor.value.error, '');
+    assert.equal(s.storyAdvisor.value.turns.at(-1).text, '【2025年03月25日 星期二 23时20分】\n\n他推门进来，把手里的袋子放在桌上。');
+    s.storyAdvisor.value.focus = '续写一下：她抬头。';
+    s.requestTrackedChatCompletion = async () => ({ content: '【2025年03月25日 星期二 23时20分】\n\n她抬头。' });
+    await s.runStoryAdvisor();
+    assert.equal(s.storyAdvisor.value.turns.at(-1).text, '【2025年03月25日 星期二 23时20分】\n\n她抬头。');
+    s.storyAdvisor.value.focus = '续写一下：清晨。';
+    s.requestTrackedChatCompletion = async () => ({ content: '【2025年03月26日 07时】\n\n天亮了。' });
+    await s.runStoryAdvisor();
+    assert.equal(s.storyAdvisor.value.turns.at(-1).text, '【2025年03月26日 星期三 07时】\n\n天亮了。');
 });
 
 test('续写请求走流式输出，思考与正文实时写入草稿，完成后落入会话', async () => {
