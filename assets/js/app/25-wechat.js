@@ -2473,6 +2473,12 @@
             // 模型决策不等于人物已读/正在打字；确认有消息要发之后才显示输入状态。
             wechatTyping.value = false;
             wechatStatusText.value = '';
+            const debugTurnId = window.RPHubDebugTrace?.beginTurn?.('wechat', {
+                label: '微信回合',
+                model: __s.settings.model,
+                character: __s.currentCharacter.value?.name || null
+            }) || null;
+            let wechatDebugFailed = false;
             try {
                 await sleep(rand(cfg.read[0], cfg.read[1]));
                 if (signal.aborted || wechatScopeId() !== scopeId) return;
@@ -2499,9 +2505,15 @@
                 await playWechatReply(prepared, signal, scopeId, reply.position);
             } catch (error) {
                 if (!signal.aborted && wechatScopeId() === scopeId && error?.name !== 'AbortError') {
+                    wechatDebugFailed = true;
                     __s.showToast(`发送失败：${error?.message || error}`, 'error', 4000);
                 }
             } finally {
+                if (debugTurnId) {
+                    try {
+                        window.RPHubDebugTrace?.finishTurn?.(debugTurnId, signal.aborted ? 'aborted' : (wechatDebugFailed ? 'failed' : 'completed'));
+                    } catch (_) { /* Trace must not affect wechat generation. */ }
+                }
                 // 停止后可能已开始新请求，旧请求的收尾不能清掉新请求的状态。
                 if (__s.wechatAbortController === controller) {
                     clearWechatActivity();

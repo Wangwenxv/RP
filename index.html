@@ -1051,8 +1051,8 @@
                                                             <span class="settings-toggle settings-toggle--compact settings-toggle--solid"></span>
                                                         </span>
                                                     </label>
-                                                    <label class="flex cursor-pointer items-center justify-between gap-1.5 rounded-xl bg-gray-50 px-2.5 py-2.5 text-xs font-semibold text-gray-600 transition-colors hover:bg-gray-100" title="每次模型请求前输出实际 messages 快照；包含 RP、微信、总结与工具续写，不输出请求密钥。">
-                                                        <span>请求调试（Console）</span>
+                                                    <label class="flex cursor-pointer items-center justify-between gap-1.5 rounded-xl bg-gray-50 px-2.5 py-2.5 text-xs font-semibold text-gray-600 transition-colors hover:bg-gray-100" title="每次模型请求前输出实际 messages 快照，并记录本轮全部请求/返回供「真实上下文请求」导出调试包；包含 RP、微信、总结与工具续写，不输出请求密钥。">
+                                                        <span>请求调试（Console/轨迹）</span>
                                                         <span class="relative inline-flex flex-none items-center">
                                                             <input v-model="settings.debugModelRequests" type="checkbox" class="settings-toggle-input sr-only" aria-label="模型请求调试">
                                                             <span class="settings-toggle settings-toggle--compact settings-toggle--solid"></span>
@@ -2881,7 +2881,8 @@
 
         <context-viewer-modal :show="showContextViewerModal" :floors="lastContextFloorCount"
             :total-length="lastContextTotalLength" :world-infos="lastTriggeredWorldInfos"
-            :messages="lastContextMessages" @close="showContextViewerModal = false"></context-viewer-modal>
+            :messages="lastContextMessages" :debug-summary="debugTraceSummary"
+            @close="showContextViewerModal = false" @export-debug="exportDebugTrace"></context-viewer-modal>
 
         <story-branch-modal :show="showStoryBranchModal" :current-branch="currentStoryBranch"
             :branches="storyBranches" :route-map="storyRouteMap" :dragging="storyRouteMapDragging"
@@ -3453,6 +3454,7 @@
         document.write('<script src="assets/js/built-in-content.js?v=' + new Date().getTime() + '"><\/script>');
         document.write('<script src="assets/js/core-utils.js?v=' + new Date().getTime() + '"><\/script>');
         document.write('<script src="assets/js/api-utils.js?v=' + new Date().getTime() + '"><\/script>');
+        document.write('<script src="assets/js/debug-trace.js?v=' + new Date().getTime() + '"><\/script>');
         document.write('<script src="assets/js/geography.js?v=' + new Date().getTime() + '"><\/script>');
         document.write('<script src="assets/js/world-data.js?v=' + new Date().getTime() + '"><\/script>');
         document.write('<script src="assets/js/map-packages.js?v=' + new Date().getTime() + '"><\/script>');

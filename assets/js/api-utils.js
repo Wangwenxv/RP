@@ -145,6 +145,7 @@
         let rawResponse = '';
         let streamResponse = null;
         const streamEvents = [];
+        let traceHandle = null;
         const result = { content: '', reasoning: '', toolCalls: [], assistantMessage: null, usage: null, finishReason: null, isStream: false };
         let receivedPayload = false;
         let pendingContent = '';
@@ -324,9 +325,7 @@
         try {
             const requiredToolName = (options.tools || []).some(t => t.function?.name === options.requiredToolName) ? options.requiredToolName : null;
             const tools = [...(options.tools || []), ...(options.replyInTool && !options.requireTool && !requiredToolName ? [replyTool] : [])];
-            return await withApiResponse({ ...options, requestAttempt: attempt, onErrorResponse: text => {
-                if (logResponse) rawResponse = text;
-            }, body: {
+            const requestBody = {
                 model: options.model, messages: options.messages, temperature: options.temperature,
                 ...(Number.isInteger(options.maxTokens) && options.maxTokens > 0 ? { max_tokens: options.maxTokens } : {}),
                 ...(options.reasoningEffort ? { reasoning_effort: options.reasoningEffort } : {}),
@@ -340,7 +339,13 @@
                 } : {}),
                 stream: !!options.stream,
                 ...(options.stream ? { stream_options: { include_usage: true } } : {})
-            } }, async (response, touch) => {
+            };
+            try {
+                traceHandle = window.RPHubDebugTrace?.startCall?.({ options: { ...options, requestAttempt: attempt }, body: requestBody, attempt }) || null;
+            } catch (_) { /* Trace capture must never prevent a request. */ }
+            return await withApiResponse({ ...options, requestAttempt: attempt, onErrorResponse: text => {
+                if (logResponse) rawResponse = text;
+            }, body: requestBody }, async (response, touch) => {
                 const eventStream = response.headers.get('content-type')?.includes('text/event-stream');
                 receivedEventStream = !!eventStream;
                 let rawText;
@@ -431,6 +436,12 @@
             failure = error;
             throw error;
         } finally {
+            try {
+                traceHandle?.finish?.({
+                    result, failure, rawResponse, streamResponse, rawToolCalls: toolSnapshot(),
+                    receivedEventStream, payloadCount, firstPayloadMs, firstReasoningMs
+                });
+            } catch (_) { /* Trace capture must never affect a request result. */ }
             if (logResponse) {
                 try {
                     if (options.logResponse) console.info('[模型输出摘要] ' + JSON.stringify({

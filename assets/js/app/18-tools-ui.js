@@ -281,6 +281,7 @@
                 const records = await Promise.all(response.toolCalls.map(async (call, position) => {
                     const toolUi = requestUis.get(call.index ?? position);
                     const toolCall = __s.parseNativeActiveToolCall(call, requestTools);
+                    const toolStartedAt = Date.now();
                     let payload, imageParts;
                     try {
                         if (toolAbort.signal.aborted) throw __s.createAbortReason();
@@ -324,6 +325,18 @@
                         toolUi.error = payload.error;
                     }
                     toolUi.resultText = JSON.stringify(payload, null, 2);
+                    try {
+                        window.RPHubDebugTrace?.recordTool?.({
+                            toolCallId: call.id,
+                            name: call.function.name,
+                            args: (() => { try { return JSON.parse(call.function.arguments); } catch (_) { return call.function.arguments; } })(),
+                            status: payload.status,
+                            result: payload,
+                            error: payload.error || null,
+                            durationMs: Date.now() - toolStartedAt,
+                            imagePartsCount: imageParts?.length || 0
+                        });
+                    } catch (_) { /* Trace capture must never affect tool handling. */ }
                     console.info('[工具调用]', { 工具: call.function.name, 状态: payload.status, 条数: toolUi.resultCount, ...(payload.error ? { 错误: payload.error } : {}) });
                     return { callId: call.id, payload, imageParts };
                 }));

@@ -1987,9 +1987,14 @@
             floors: { type: Number, default: 0 },
             totalLength: { type: Number, default: 0 },
             worldInfos: { type: Array, default: () => [] },
-            messages: { type: Array, default: () => [] }
+            messages: { type: Array, default: () => [] },
+            debugSummary: { type: Object, default: () => ({ turnCount: 0, latestTurn: null }) }
         },
-        emits: ['close'],
+        emits: ['close', 'export-debug'],
+        setup() {
+            const includeDebugImages = ref(false);
+            return { includeDebugImages };
+        },
         template: `
             <transition enter-active-class="transition-opacity duration-300 ease-modal-fade" enter-from-class="opacity-0"
                 enter-to-class="opacity-100" leave-active-class="transition-opacity duration-200 ease-in"
@@ -2013,6 +2018,27 @@
                         </div>
 
                         <div class="p-5 overflow-y-auto flex-1 space-y-3 bg-gray-50 custom-scrollbar overscroll-contain relative">
+                            <div v-if="debugSummary && debugSummary.turnCount" class="rounded-xl border border-emerald-200 bg-emerald-50/80 px-4 py-3 shadow-sm flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3">
+                                <div class="min-w-0 flex-1">
+                                    <div class="text-sm font-bold text-emerald-900">调试轨迹 · 导出给 AI 定位问题</div>
+                                    <div class="mt-0.5 text-xs text-emerald-700">
+                                        共 {{ debugSummary.turnCount }} 轮 ·
+                                        <template v-if="debugSummary.latestTurn">最近一轮「{{ debugSummary.latestTurn.label }}」：{{ debugSummary.latestTurn.callCount || 0 }} 笔请求、{{ debugSummary.latestTurn.toolCount || 0 }} 次工具、{{ debugSummary.latestTurn.status }}</template>
+                                        <template v-else>暂无已记录的轮次</template>
+                                    </div>
+                                    <div class="mt-0.5 text-[11px] leading-snug text-emerald-700/80">含实际发送的 messages、思考、正文、工具调用与结果；不含 API Key。图片 Base64 默认省略。</div>
+                                </div>
+                                <div class="flex flex-wrap items-center gap-2">
+                                    <label class="flex cursor-pointer items-center gap-1 text-xs font-medium text-emerald-800">
+                                        <input v-model="includeDebugImages" type="checkbox" class="accent-emerald-600">含图片
+                                    </label>
+                                    <button type="button" @click="$emit('export-debug', { includeImages: includeDebugImages, scope: 'last' })"
+                                        class="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white shadow-sm transition-colors hover:bg-emerald-500 active:scale-95">导出本轮 JSON</button>
+                                    <button type="button" @click="$emit('export-debug', { includeImages: includeDebugImages, scope: 'recent', turnsCount: 5 })"
+                                        class="rounded-lg border border-emerald-200 bg-white px-3 py-1.5 text-xs font-bold text-emerald-700 shadow-sm transition-colors hover:bg-emerald-50 active:scale-95">导出最近 5 轮</button>
+                                </div>
+                            </div>
+
                             <details class="group bg-blue-50/80 border border-blue-200/60 rounded-xl shadow-sm mb-4">
                                 <summary class="font-bold text-blue-800 flex items-center p-4 text-sm cursor-pointer select-none outline-none">
                                     <svg class="w-4 h-4 mr-1.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253"></path></svg>

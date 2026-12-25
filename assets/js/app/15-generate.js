@@ -38,6 +38,18 @@
                 // 主动工具攒下的微信消息只属于本轮 RP，开新一轮前清干净。
                 __s.pendingActiveWechatMessages.length = 0;
             }
+            const debugTrace = window.RPHubDebugTrace || null;
+            const debugTurnId = activeToolDepth === 0 && !continuationTargetMessage
+                ? (debugTrace?.beginTurn?.('rp', {
+                    label: 'RP 回合',
+                    model: requestModel,
+                    character: __s.currentCharacter.value?.name || null
+                }) || null)
+                : null;
+            const finishDebugTurn = (status) => {
+                if (!debugTurnId) return;
+                try { debugTrace?.finishTurn?.(debugTurnId, status); } catch (_) { /* Trace must not affect generation. */ }
+            };
 
             __s.isGenerating.value = true;
             // 工具续写时内容会回填到旧气泡里，这里先占住“已在接收”的状态，
@@ -97,6 +109,7 @@
                     if (__s.waitTimer) clearInterval(__s.waitTimer);
                     __s.waitTimer = null;
                 }
+                finishDebugTurn(error.name === 'AbortError' ? 'aborted' : 'failed');
                 __s.showToast(error.name === 'AbortError' ? '生成已中止' : (error.message || '前情提要读取失败'), error.name === 'AbortError' ? 'info' : 'error');
                 return;
             }
@@ -675,7 +688,10 @@
                     __s.chatHistory.value.push({ role: 'system', name: __s.currentCharacter.value.name, content: errorMessage, skipReveal: true });
                 }
             } finally {
-                if (!sameScope()) return;
+                if (!sameScope()) {
+                    finishDebugTurn('aborted');
+                    return;
+                }
                 if (assistantMessage?.content) {
                     __s.preserveRpPositionDuringAppend?.(assistantMessage);
                     const styleFilterHits = [];
@@ -702,14 +718,23 @@
                 }
                 __s.collapseActiveNativeReasoning();
                 await __s.saveChatHistoryNow();
-                if (!sameScope()) return;
+                if (!sameScope()) {
+                    finishDebugTurn('aborted');
+                    return;
+                }
                 // 把本轮 RP 消息镜像进角色统一时间线（微信侧据此衔接；角色未开启微信时为空操作）。
                 await __s.recordRpMessages(false, rpImageReply?.captionedIndexes);
-                if (!sameScope()) return;
+                if (!sameScope()) {
+                    finishDebugTurn('aborted');
+                    return;
+                }
                 wasCancelled ||= requestSignal.aborted;
                 if (recapRequest && !wasCancelled && !generationFailed) {
                     await __s.maybeRunAutomaticStoryRecap?.(recapRequest);
-                    if (!sameScope()) return;
+                    if (!sameScope()) {
+                        finishDebugTurn('aborted');
+                        return;
+                    }
                 }
                 __s.isThinking.value = false;
                 __s.isGenerating.value = false;
@@ -750,6 +775,7 @@
                     if (wasCancelled || generationFailed) __s.pendingActiveWechatMessages.length = 0;
                     else __s.flushActiveWechatMessages().catch((error) => console.error('主动微信发送失败:', error));
                 }
+                finishDebugTurn(requestSignal.aborted || wasCancelled ? 'aborted' : (generationFailed ? 'failed' : 'completed'));
             }
         };
         __s.generateResponse = generateResponse;

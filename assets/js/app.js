@@ -313,6 +313,7 @@ const app = createApp({
             showActiveToolEditor: __s.showActiveToolEditor,
             showExportModal: __s.showExportModal, exportItems: __s.exportItems, selectedExportIndices: __s.selectedExportIndices, // Export Modal
             showContextViewerModal: __s.showContextViewerModal, lastContextMessages: __s.lastContextMessages, lastTriggeredWorldInfos: __s.lastTriggeredWorldInfos,
+            debugTraceSummary: __s.debugTraceSummary, exportDebugTrace: __s.exportDebugTrace,
             lastContextTotalLength: __s.lastContextTotalLength, lastContextFloorCount: __s.lastContextFloorCount, // Context Viewer
             showStoryBranchModal: __s.showStoryBranchModal, showStoryBranchNameEditor: __s.showStoryBranchNameEditor, storyBranchNameDraft: __s.storyBranchNameDraft,
             storyBranches: __s.storyBranches, storyRouteMap: __s.storyRouteMap, currentStoryBranch: __s.currentStoryBranch, selectedStoryRouteNode: __s.selectedStoryRouteNode,

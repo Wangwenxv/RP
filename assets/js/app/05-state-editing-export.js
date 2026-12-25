@@ -147,6 +147,28 @@
             }) });
         };
         __s.requestTrackedChatCompletion = requestTrackedChatCompletion;
+        const debugTraceVersion = ref(0);
+        __s.debugTraceVersion = debugTraceVersion;
+        window.RPHubDebugTrace?.subscribe?.(() => { debugTraceVersion.value++; });
+        const debugTraceSummary = computed(() => {
+            debugTraceVersion.value;
+            return window.RPHubDebugTrace?.summary?.() || { turnCount: 0, latestTurn: null };
+        });
+        __s.debugTraceSummary = debugTraceSummary;
+        const exportDebugTrace = ({ includeImages = false, scope = 'last', turnsCount = 5 } = {}) => {
+            const trace = window.RPHubDebugTrace?.buildExport?.({ scope, turnsCount, includeImages });
+            if (!trace || !trace.turns?.length) {
+                __s.showToast('暂无调试轨迹，请确认「请求调试（Console）」已开启并先执行一次生成', 'warning');
+                return;
+            }
+            const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/T/, '-').slice(0, 15);
+            const charName = String(__s.currentCharacter?.value?.name || 'rp').replace(/[\\/:*?"<>|\s]+/g, '_');
+            const callCount = trace.turns.reduce((sum, turn) => sum + (turn.calls?.length || 0), 0);
+            const blob = new Blob([JSON.stringify(trace, null, 2)], { type: 'application/json' });
+            cardUtils.downloadBlob(blob, `rphub-debug-${charName}-${stamp}.json`);
+            __s.showToast(`已导出 ${trace.turns.length} 轮调试包（${callCount} 笔模型请求）`, 'success');
+        };
+        __s.exportDebugTrace = exportDebugTrace;
         const {
             cleanupUnusedStorage,
             formatStorageSize,

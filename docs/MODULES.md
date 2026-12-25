@@ -58,7 +58,7 @@
 - **RP 上传图片与回看**：`12`（附件与像素）+ `15`（视觉输入）+ `14/17/18`（查看工具）。见 [RP 上传图片](./rp-chat-images.md)。
 - **UI 模板（面板/变量）**：运行时 `08`、更新执行 `13`、工具函数 `data-services.js`（`RPHubUiTemplateUtils`）
 - **API 请求/密钥/提供商**：`02`（槽位切换）+ `core-utils.js`（主应用与小说共用的提供商和迁移）+ `api-utils.js`（请求实现）。见 [API 设置](./ARCHITECTURE.md#41-主-api-提供商)。
-- **请求前 messages 调试 / 压缩后原文核实**：`api-utils/05`（日志）+ `history-retrieval.js/34`（搜索与执行）+ `15/18/25`（续写）；见 [调试与原文检索交接](./history-retrieval-and-debug.md)。
+- **请求前 messages 调试 / 压缩后原文核实**：`api-utils/05`（日志）+ `debug-trace.js`（按轮次记录请求/返回与工具执行，`15/25/18` 接线）+ `history-retrieval.js/34`（搜索与执行）+ `15/18/25`（续写）；见 [调试与原文检索交接](./history-retrieval-and-debug.md) 与 [请求调试轨迹](./request-debug-trace.md)。CLI 复跑见 `tools/debug/rp-debug.mjs`。
 - **微信子系统**：状态/时间线/生成 `25` + 协议 `wechat-protocol.js` + UI/样式 `index.html` 的 `.wx-root` / `wechat.css`；
   角色开关字段在 `20`-crud 归一化、编辑器开关在 `ui-components.js`；RP 侧衔接注入在 `15`（`appendWechatDigestToMessages`）。
 - **微信消息编辑、复制和删除**：`25`（单条操作和多选）+ `26`（修正提要覆盖计数）+ `29`（删除文件资源）
